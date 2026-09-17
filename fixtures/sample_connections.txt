@@ -1,6 +1,7 @@
-Netid  State   Recv-Q  Send-Q  Local Address:Port        Peer Address:Port    Process
-tcp    LISTEN  0       128     0.0.0.0:22                0.0.0.0:*            users:(("sshd",pid=612,fd=3))
-tcp    LISTEN  0       128     127.0.0.1:3306             0.0.0.0:*            users:(("mysqld",pid=891,fd=21))
-tcp    ESTAB   0       0       192.0.2.10:22              198.51.100.23:51422 users:(("sshd",pid=4021,fd=4))
-tcp    ESTAB   0       0       192.0.2.10:51890           203.0.113.5:4444    users:(("python3",pid=7788,fd=6))
-tcp    TIME-WAIT 0     0       192.0.2.10:443             198.51.100.7:60210  -
+tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=612,fd=3))
+tcp LISTEN 0 128 127.0.0.1:3306 0.0.0.0:* users:(("mysqld",pid=891,fd=21))
+tcp ESTAB 0 0 192.0.2.10:22 198.51.100.23:51422 users:(("sshd",pid=4021,fd=4))
+tcp ESTAB 0 0 192.0.2.10:51890 203.0.113.5:4444 users:(("python3",pid=7788,fd=6))
+tcp TIME-WAIT 0 0 192.0.2.10:443 198.51.100.7:60210 -
+tcp ESTAB 0 0 [2001:db8::10]:443 [2001:db8::99]:51500 users:(("curl",pid=9001,fd=3))
+udp ESTAB 0 0 192.0.2.10%eth0:68 192.0.2.1:67

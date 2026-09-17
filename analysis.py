@@ -1,10 +1,12 @@
-"""Phase 2: 観測テキストをHuginnに分析させ、schemaでvalidationする。"""
+"""Phase 2/3: 観測をHuginnに分析させ、schemaでvalidationする。"""
+
+import json
 
 import jsonschema
 
 from ollama_client import OllamaClient, OllamaClientError
-from prompts import ANALYSIS_SYSTEM_PROMPT
-from schema import ANALYSIS_SCHEMA
+from prompts import ANALYSIS_SYSTEM_PROMPT, JUDGMENT_SYSTEM_PROMPT
+from schema import ANALYSIS_SCHEMA, JUDGMENT_SCHEMA
 
 
 class AnalysisValidationError(Exception):
@@ -27,3 +29,22 @@ def analyze(text: str, client: OllamaClient = None) -> dict:
         raise AnalysisValidationError(result.raw_content, exc) from exc
 
     return result.parsed
+
+
+def judge(observation: dict, client: OllamaClient = None) -> dict:
+    """Python側で確定済みのobservationを渡し、hypotheses/recommended_actionsだけをモデルに出させる(Phase 3)。"""
+    client = client or OllamaClient()
+
+    text = json.dumps(observation, ensure_ascii=False)
+    result = client.chat(JUDGMENT_SYSTEM_PROMPT, text, format=JUDGMENT_SCHEMA)
+
+    try:
+        jsonschema.validate(instance=result.parsed, schema=JUDGMENT_SCHEMA)
+    except jsonschema.exceptions.ValidationError as exc:
+        raise AnalysisValidationError(result.raw_content, exc) from exc
+
+    return {
+        "observation": observation,
+        "hypotheses": result.parsed["hypotheses"],
+        "recommended_actions": result.parsed["recommended_actions"],
+    }

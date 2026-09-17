@@ -3,7 +3,7 @@
 > **Huginn --- Observe. Think. Act.**\
 > Lokiと共にセキュリティの世界を観測し、考え、行動するローカルAIエージェント。
 
-**Status:** Phase 2 (Structured Analysis) complete\
+**Status:** Phase 3 (Observation) complete\
 **Last updated:** 2026-09-18
 
 ------------------------------------------------------------------------
@@ -557,7 +557,7 @@ LLMとプログラム間の通信は可能な限り構造化する。
 -   [x] Python Ollama client
 -   [x] Structured JSON output
 -   [x] JSON schema validation
--   [ ] First observation tool
+-   [x] First observation tool
 -   [ ] Tool abstraction
 -   [ ] Tool calling
 -   [ ] Scope / permission layer
@@ -637,15 +637,47 @@ validationする構成にした（grammarによる防止 + validationによる�
     validationが失敗することを確認するテストを追加
 
 実機での動作確認（`qwen3.5:4b`、`main.py`を4回実行）：3回成功・1回はtimeout（既定120秒に対しeval約50秒超）。timeoutを240秒に拡張後は安定して完了した。schemaへの適合率はOllama側のgrammar制約により応答が返った回では100%（3/3）。ただし内容面では、4Bモデル特有のhallucinationを確認した --- 1回の応答で「RDP
-ハッカーの典型的な『SSH通過RDP』攻撃手口」という、入力fixtureに存在しない攻撃手法名を根拠なく挙げていた。schemaはJSONの*構造*を保証するだけで、内容の正しさは保証しないことを明記しておく（§4.3「LLMの回答を無条件に信用しない」の裏付け。将来的な対策はPhase
+ハッカーの典型的な『SSH通過RDP』攻撃手口」という、入力fixtureに存在しない攻撃手法名を根拠なく挙げていた。さらに、モデルに`ss`の生テキストを直接読ませて`observations`まで書かせた4回の応答を見返すと、通信の向き（ local
+↔ peer
+の取り違え）やポート番号の書き写しミスが複数回あった（例：「外部IPから接続があり」と実際とは逆向きに説明する、接続先ポートを別の値と混同する）。これは幻覚というより、4Bモデルが表形式データの読み取りを苦手とすることに起因する誤りであり、Phase
+3の設計判断に直結した。schemaはJSONの*構造*を保証するだけで、内容の正しさは保証しないことを明記しておく（§4.3「LLMの回答を無条件に信用しない」の裏付け。将来的な対策はPhase
 6のRAGで検討）。
 
 この時点でもツール実行は行っていない。
 
-### 次の最小単位：Phase 3 --- Observation
+### Phase 3 実装結果（2026-09-18）
 
-ローカルのネットワーク接続情報（`ss`）を実際に取得し、Structured
-Observationとして`analyze()`へ渡す。`ss`の生出力をどこまで構造化してから渡すか（生テキストのままか、Pythonでパースした構造化データにするか）は設計判断が要るため、着手前に方針を検討する。
+Phase 2の実機テストで判明した「モデルは`ss`の表形式データの読み取りを間違える」という問題を踏まえ、**observationsの抽出はPython側で確定させ、モデルにはhypotheses /
+recommended_actionsの判断だけをさせる**設計にした（§4.3の具体化）。
+
+-   `observe.py` --- `parse_ss_output(text)`（`ss
+    -tunapH`のテキストを`Connection`のlistへ変換。IPv4／ブラケット付きIPv6／`%interface`サフィックス／process情報欠落を処理し、不正な行は例外を投げず標準エラーへ警告して読み飛ばす）、`collect_connections()`（`subprocess.run(["ss",
+    "-tunapH"], ...)`。`shell=True`は使わず引数はargv形式、timeout=10秒、§8のScope/Safetyに従う）、`build_observation()`（state
+    filter・件数上限を適用してLLMへ渡すObservationを組み立てる）
+-   `config.py` --- `OBSERVE_STATE_FILTER`（既定`{ESTAB,
+    LISTEN}`）、`OBSERVE_CONNECTION_LIMIT`（既定50件）。実機の`ss
+    -tunapH`は152行観測され、ほとんどがブラウザ・adb等のノイズだった。フィルタ無しで全件をcontextへ渡すと§13の「目的なく巨大なContextを毎回投入しない」に反するため導入した
+-   `schema.py` --- `JUDGMENT_SCHEMA`を追加（`hypotheses`
+    /`recommended_actions`のみ。`observations`は含めない）
+-   `prompts.py` --- `JUDGMENT_SYSTEM_PROMPT`を追加。「渡されたconnectionsのフィールドは確定済みの事実であり、書き写す際に値や向きを変えるな」と明示
+-   `analysis.py` --- `judge(observation, client=...)`を追加。Phase
+    2の`analyze(text)` / `ANALYSIS_SCHEMA`はraw
+    textしか無い入力（将来のログ解析等）向けにそのまま残した
+-   `main.py` --- `--live`フラグで実機`ss`、既定は`fixtures/sample_connections.txt`を`judge()`で分析する。fixtureは`ss
+    -tunapH`の実出力形式（ヘッダ無し）に合わせて再作成し、IPv6・`%interface`ケースも追加した
+-   `tests/test_observe.py` --- fixtureのパース結果（7件、TIME-WAITはprocess情報なし）、不正行の読み飛ばし、state
+    filter/件数上限、`subprocess.run`が`shell=True`無しの引数リストで呼ばれることを確認
+
+実機での動作確認：fixture版（6/7件がフィルタ通過）は正常終了。`--live`で実機`ss`を取得した回（152件中49件が対象、prompt
+tokenが増えるため）はtotal約2分12秒で完了、schema通過。ただし内容面の限界は残った ---
+「対象アドレスはすべてIPv6」という誤った一般化（実際にはIPv4接続も含まれていた）と、system
+promptで「値は日本語で」と指示したにもかかわらず英語で応答した回があった。observationsのフィールド値そのもの（address/port/pid）はPython側で確定しているため誤りようがないが、モデルが書く自由記述の要約・言語指定には依然としてブレがあることを記録しておく。
+
+この時点でもツール実行は行っていない（`inspect_process`等の追加調査はPhase 4）。
+
+### 次の最小単位：Phase 4 --- Tool Calling
+
+Huginn自身に追加調査の種類を選択させる。§8のScope/Safety（使用可能ツールのAllowlist、引数validation、危険度の高いActionへの人間承認）を最初に設計する必要があるため、着手前に方針を検討する。
 
 ------------------------------------------------------------------------
 
@@ -664,7 +696,9 @@ Observationとして`analyze()`へ渡す。`ss`の生出力をどこまで構造
 9.  小さな実装単位でテストし、動作確認後に次へ進む。
 10. 既存AI-EDRとの統合は将来フェーズとし、現段階で既存コードへ大規模変更を加えない。
 
-**現在の推奨作業：Phase 1・Phase 2は完了。次はPhase 3 --- Observation（`ss`によるローカルのネットワーク接続情報の取得）から着手する。**
+**現在の推奨作業：Phase 1・Phase 2・Phase 3は完了。次はPhase 4 --- Tool
+Calling（Huginn自身による追加調査の選択、およびScope/Safety
+Layerの設計）から着手する。**
 
 ------------------------------------------------------------------------
 

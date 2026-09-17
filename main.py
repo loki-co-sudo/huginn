@@ -1,22 +1,37 @@
-"""Phase 2スモーク実行: fixtureの観測テキストをHuginnに分析させschema validationする(HUGINN_CONCEPT.md 16章)。"""
+"""Phase 3スモーク実行: --liveで実機の`ss`接続情報を、既定はfixtureをjudge()で分析する(HUGINN_CONCEPT.md 16章)。"""
 
+import argparse
 import json
 import sys
 
-from analysis import AnalysisValidationError, analyze
+from analysis import AnalysisValidationError, judge
+from observe import build_observation, collect_connections, parse_ss_output
 from ollama_client import OllamaClient, OllamaClientError
 
 FIXTURE_PATH = "fixtures/sample_connections.txt"
 
 
-def main():
-    with open(FIXTURE_PATH, encoding="utf-8") as f:
-        sample = f.read()
+def _load_observation(live: bool) -> dict:
+    if live:
+        connections = collect_connections()
+    else:
+        with open(FIXTURE_PATH, encoding="utf-8") as f:
+            connections = parse_ss_output(f.read())
+    return build_observation(connections)
 
+
+def main():
+    parser = argparse.ArgumentParser(description="Huginn Phase 3 smoke entry point")
+    parser.add_argument(
+        "--live", action="store_true", help="fixtureではなく実機の`ss -tunapH`を取得して分析する"
+    )
+    args = parser.parse_args()
+
+    observation = _load_observation(args.live)
     client = OllamaClient()
 
     try:
-        result = analyze(sample, client=client)
+        result = judge(observation, client=client)
     except OllamaClientError as exc:
         print(f"[huginn] request failed: {exc}", file=sys.stderr)
         return 1
