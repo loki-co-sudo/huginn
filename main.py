@@ -1,4 +1,4 @@
-"""Phase 4スモーク実行: judge()の提案(next_action)を検証して表示する。実行はしない --- `--inspect-pid`で人間が明示的に実行、`--inspect-pid-sudo`は確認プロンプト+sudo認証を経て権限昇格ありで実行する(HUGINN_CONCEPT.md 16章)。"""
+"""Phase 5スモーク実行: 単発のjudge()提案表示に加え、`--loop`で自動反復するAgent Loopを動かす(HUGINN_CONCEPT.md 16章)。"""
 
 import argparse
 import json
@@ -12,6 +12,7 @@ from actions import (
     validate_next_action,
 )
 from analysis import AnalysisValidationError, judge
+from loop import run_loop
 from observe import build_observation, collect_connections, parse_ss_output
 from ollama_client import OllamaClient, OllamaClientError
 
@@ -60,6 +61,32 @@ def _run_analysis(live: bool) -> int:
     return 0
 
 
+def _run_loop(live: bool) -> int:
+    observation = _load_observation(live)
+    client = OllamaClient()
+
+    loop_result = run_loop(observation, client=client)
+
+    print(
+        json.dumps(
+            {
+                "stop_reason": loop_result.stop_reason,
+                "steps": loop_result.steps,
+                "final_judgment": loop_result.final_judgment,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+
+    print(f"[huginn] loop stopped: {loop_result.stop_reason} ({len(loop_result.steps)} step(s))", file=sys.stderr)
+    if loop_result.stop_reason == "approval_required":
+        pending = loop_result.steps[-1]["pending_action"]
+        print(f"[huginn] approval required for: {pending}", file=sys.stderr)
+
+    return 1 if loop_result.stop_reason == "error" else 0
+
+
 def _run_sudo_inspection(pid: int) -> int:
     if not sys.stdin.isatty():
         print(
@@ -98,6 +125,11 @@ def main():
         metavar="PID",
         help="確認プロンプト+sudo認証を経て、権限昇格ありでinspect_process相当を実行する(LLMからは提案できない)",
     )
+    parser.add_argument(
+        "--loop",
+        action="store_true",
+        help="単発のjudge()ではなく、Agent Loop(Observe/Analyze/Decide/Executeの自動反復)を実行する",
+    )
     args = parser.parse_args()
 
     if args.inspect_pid is not None:
@@ -106,6 +138,9 @@ def main():
 
     if args.inspect_pid_sudo is not None:
         return _run_sudo_inspection(args.inspect_pid_sudo)
+
+    if args.loop:
+        return _run_loop(args.live)
 
     return _run_analysis(args.live)
 

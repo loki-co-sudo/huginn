@@ -3,7 +3,7 @@
 > **Huginn --- Observe. Think. Act.**\
 > Lokiと共にセキュリティの世界を観測し、考え、行動するローカルAIエージェント。
 
-**Status:** Phase 4 (Tool Calling / Scope-Safety Layer) complete\
+**Status:** Phase 5 (Agent Loop) complete\
 **Last updated:** 2026-09-18
 
 ------------------------------------------------------------------------
@@ -574,7 +574,7 @@ LLMとプログラム間の通信は可能な限り構造化する。
 -   [x] Tool abstraction
 -   [x] Tool calling
 -   [x] Scope / permission layer
--   [ ] Agent loop
+-   [x] Agent loop
 -   [ ] RAG
 -   [ ] AI-EDR integration
 
@@ -729,11 +729,38 @@ Layerの初期方針）。
 この時点で実際にツールを自動実行するAgent
 Loopはまだ無い（人間が`--inspect-pid`等を手で叩く必要がある）。
 
-### 次の最小単位：Phase 5 --- Agent Loop
+### Phase 5 実装結果（2026-09-18）
 
-Observe → Analyze →
-（追加調査が必要か）→（YESならツール実行→再Observe）を自動的に繰り返す。ループの停止条件（最大Step数・Timeout・Token
-budget）と、承認が必要なActionが提案された場合にループのどこで人間の判断を挟むかは設計判断が要るため、着手前に方針を検討する。
+§12のObserve→Analyze→(追加調査が必要か)→(YESならツール実行→再Observe)をそのままコード化した。ループが自動実行してよいのは`risk
+== "read_only_local"`のactionのみ（今は`inspect_process`だけ）で、それ以外が提案されたら実行せず`approval_required`で停止する（Phase
+4で決めた承認方針そのまま。ループの中に`input()`は置かない --- 非対話で完結させる）。
+
+-   `observation`に`tool_results`（実行済みの調査とその結果のlist）を持たせ、同じ`observation`（ミュータブルなdict）をステップごとに`judge()`へ渡し続けることで、モデルは前のステップの結果を踏まえて次を考えられるようにした
+-   `actions.py` --- `RISK = {"inspect_process":
+    "read_only_local"}`を追加。`validate_next_action()`に重複チェックを追加：`tool_results`に同じ(action,
+    pid)が既にあれば`ActionValidationError`で拒否する（schema/promptだけでなくControllerでも独立にチェック、§4.2）
+-   `prompts.py` --- `JUDGMENT_SYSTEM_PROMPT`に、`tool_results`があればそれを踏まえて重複提案をしないよう一文追加
+-   `config.py` --- `LOOP_MAX_STEPS`（既定5）、`LOOP_TIMEOUT_SEC`（既定600秒）
+-   `loop.py` --- `run_loop(observation, client, max_steps, timeout_sec) ->
+    LoopResult(observation, steps, stop_reason,
+    final_judgment)`。stop_reasonは`no_action`（モデルが不要と判断）/`max_steps`/`timeout`/`rejected`（Controllerが拒否）/`approval_required`（承認が要るactionが提案された）/`error`のいずれか。実行結果は`logs/loop_runs.jsonl`へ別途記録（`tool_calls.jsonl`とは別ファイル）
+-   `main.py` --- `--loop`（`--live`と併用可）でAgent
+    Loopを実行。単発の`judge()`フロー（`--live`のみ）はPhase
+    4のまま残した
+-   `tests/test_loop.py` --- 重複提案の拒否、2回の異なる調査の後`none`で停止、`max_steps`到達、`timeout_sec`即時超過、`risk`が`read_only_local`でない場合の`approval_required`停止を確認
+
+実機での動作確認（fixture、`--loop`）：**3ステップで`rejected`により自動停止した。**
+1ステップ目で`inspect_process(pid=4021)`→`not_found`（fixtureのpidは実機に存在しないため）、2ステップ目で`inspect_process(pid=7788)`→`not_found`、3ステップ目でモデルは「最初のステップで
+'not_found'
+と報告されたが、接続が存在する可能性があり、再度詳細なインスペクションを試みる」という理由でpid=7788を**再度**提案し、Controllerが「既に実行済み」として拒否、ループはそこで止まった。これはadvisorが事前に指摘していた通りの挙動で、**`not_found`という結果をモデルが素直に受け入れず同じpidに固執する**ケースが実際に発生した。実用上、この重複拒否チェックは`max_steps`より先に効く現実的な停止条件だと確認できた（§4.3「LLMの回答を無条件に信用しない」の追加の裏付け：ツールの実行結果すら、モデルは解釈を誤ることがある）。所要時間は3ステップで約3分51秒（judge()1回あたり約1分強）。
+
+この時点で、承認が要るaction（`inspect_process`以外の将来のツール）が提案された場合にループがどう止まるかは、`test_loop_stops_when_risk_requires_approval`でRISKを一時的に書き換えて検証したのみで、実機で承認待ちのactionが提案されたケースはまだ観測していない（allowlistが`inspect_process`だけのため）。
+
+### 次の最小単位：Phase 6 --- RAG
+
+nmapのドキュメント・MITRE ATT&CK・ひろのTHM学習メモ・過去の分析結果などを検索してcontextへ追加できるようにする。埋め込みモデル(embeddings
+model)やベクトルストア(vector
+store)を新たに導入するか、まずは単純な全文検索(BM25等、追加依存なし)から始めるかは、新規依存関係を増やす判断でもあるため、着手前にひろと方針を検討する。
 
 ------------------------------------------------------------------------
 
@@ -752,8 +779,8 @@ budget）と、承認が必要なActionが提案された場合にループの�
 9.  小さな実装単位でテストし、動作確認後に次へ進む。
 10. 既存AI-EDRとの統合は将来フェーズとし、現段階で既存コードへ大規模変更を加えない。
 
-**現在の推奨作業：Phase 1・Phase 2・Phase 3・Phase 4は完了。次はPhase 5 ---
-Agent Loop（Observe→Analyze→Decide→Executeの自動反復、停止条件と承認フローの設計）から着手する。**
+**現在の推奨作業：Phase 1〜5は完了。次はPhase 6 --- RAG（埋め込みモデル/ベクトルストア
+vs. 単純な全文検索、という新規依存関係の判断）から着手する。ここはひろとの方針確認が必要。**
 
 ------------------------------------------------------------------------
 

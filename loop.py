@@ -1,0 +1,99 @@
+"""Phase 5: Observe→Analyze→Decide→Executeを自動反復するAgent Loop(HUGINN_CONCEPT.md §12)。承認が要るactionは実行せず停止する。"""
+
+import json
+import os
+import time
+from dataclasses import dataclass, field
+
+import config
+from actions import RISK, ActionValidationError, NoAction, inspect_process, validate_next_action
+from analysis import AnalysisValidationError, judge
+from ollama_client import OllamaClient, OllamaClientError
+
+TOOL_HANDLERS = {"inspect_process": inspect_process}
+
+
+@dataclass
+class LoopResult:
+    observation: dict
+    steps: list = field(default_factory=list)
+    stop_reason: str = "max_steps"
+    final_judgment: dict = None
+
+
+def run_loop(
+    observation: dict,
+    client: OllamaClient = None,
+    max_steps: int = None,
+    timeout_sec: float = None,
+) -> LoopResult:
+    client = client or OllamaClient()
+    max_steps = config.LOOP_MAX_STEPS if max_steps is None else max_steps
+    timeout_sec = config.LOOP_TIMEOUT_SEC if timeout_sec is None else timeout_sec
+
+    observation = dict(observation)
+    observation.setdefault("tool_results", [])
+
+    loop_result = LoopResult(observation=observation)
+    start = time.monotonic()
+
+    for step_num in range(1, max_steps + 1):
+        if time.monotonic() - start > timeout_sec:
+            loop_result.stop_reason = "timeout"
+            break
+
+        try:
+            judgment = judge(observation, client=client)
+        except OllamaClientError as exc:
+            loop_result.steps.append({"step": step_num, "error": f"ollama_error: {exc}"})
+            loop_result.stop_reason = "error"
+            break
+        except AnalysisValidationError as exc:
+            loop_result.steps.append({"step": step_num, "error": f"validation_error: {exc}"})
+            loop_result.stop_reason = "error"
+            break
+
+        loop_result.final_judgment = judgment
+        step_record = {"step": step_num, "judgment": judgment}
+
+        try:
+            validated = validate_next_action(judgment["next_action"], observation)
+        except ActionValidationError as exc:
+            step_record["validation_error"] = str(exc)
+            loop_result.steps.append(step_record)
+            loop_result.stop_reason = "rejected"
+            break
+
+        if isinstance(validated, NoAction):
+            loop_result.steps.append(step_record)
+            loop_result.stop_reason = "no_action"
+            break
+
+        if RISK.get(validated["action"]) != "read_only_local":
+            step_record["pending_action"] = validated
+            loop_result.steps.append(step_record)
+            loop_result.stop_reason = "approval_required"
+            break
+
+        handler = TOOL_HANDLERS[validated["action"]]
+        result = handler(validated["pid"])
+        observation["tool_results"].append(
+            {"step": step_num, "action": validated["action"], "args": {"pid": validated["pid"]}, "result": result}
+        )
+        step_record["executed"] = {"action": validated["action"], "pid": validated["pid"], "result": result}
+        loop_result.steps.append(step_record)
+
+    _log_loop_run(loop_result)
+    return loop_result
+
+
+def _log_loop_run(loop_result: LoopResult):
+    os.makedirs(config.LOG_DIR, exist_ok=True)
+    record = {
+        "timestamp": time.time(),
+        "stop_reason": loop_result.stop_reason,
+        "step_count": len(loop_result.steps),
+    }
+    log_path = os.path.join(config.LOG_DIR, "loop_runs.jsonl")
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")

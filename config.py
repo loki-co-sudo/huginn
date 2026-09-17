@@ -18,3 +18,8 @@ LOG_DIR = os.environ.get("HUGINN_LOG_DIR", os.path.join(os.path.dirname(__file__
 # state/件数で絞る(実機で147行観測、多くはESTAB/LISTEN以外のノイズだった)。
 OBSERVE_STATE_FILTER = {"ESTAB", "LISTEN"}
 OBSERVE_CONNECTION_LIMIT = int(os.environ.get("HUGINN_OBSERVE_CONNECTION_LIMIT", "50"))
+
+# Phase 5: Agent Loopの停止条件。judge()は1回30〜130秒かかるため、
+# 5ステップ×余裕を見込んだ既定値にしている。
+LOOP_MAX_STEPS = int(os.environ.get("HUGINN_LOOP_MAX_STEPS", "5"))
+LOOP_TIMEOUT_SEC = float(os.environ.get("HUGINN_LOOP_TIMEOUT_SEC", "600"))

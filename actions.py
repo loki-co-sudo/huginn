@@ -11,6 +11,10 @@ from schema import ALLOWED_ACTION_NAMES
 
 _PROC_READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_proc_reader.py")
 
+# Phase 5: risk=="read_only_local"のみループが自動実行してよい(§8の承認方針)。
+# それ以外は将来のツール追加時にここへ書く --- ループはこれを見て停止する。
+RISK = {"inspect_process": "read_only_local"}
+
 
 class ActionValidationError(Exception):
     """next_actionがallowlist・引数のどちらかで検証に失敗した。"""
@@ -42,6 +46,12 @@ def validate_next_action(next_action: dict, observation: dict):
             raise ActionValidationError(
                 f"pid {pid} does not appear in the given observation; refusing to inspect an unverified pid"
             )
+
+        already_done = {
+            (r.get("action"), (r.get("args") or {}).get("pid")) for r in observation.get("tool_results", [])
+        }
+        if (action, pid) in already_done:
+            raise ActionValidationError(f"inspect_process(pid={pid}) was already executed in this loop")
 
         return {"action": "inspect_process", "pid": pid, "reason": next_action.get("reason", "")}
 

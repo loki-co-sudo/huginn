@@ -33,7 +33,10 @@ You will be given an Observation as JSON. It was already parsed and
 verified by Python code (a "connections" list, each with proto, state,
 local_addr, local_port, peer_addr, peer_port, process_name, pid). These
 fields are confirmed facts — do not restate, re-derive, or re-describe
-them, and never change their direction (local vs. peer) or values.
+them, and never change their direction (local vs. peer) or values. If
+present, "tool_results" lists investigations already executed in this
+session (action, args, result) — do not propose an action already
+listed there; use its result to inform your hypotheses instead.
 
 Respond with a JSON object with exactly these keys:
 
