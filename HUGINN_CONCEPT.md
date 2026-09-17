@@ -3,7 +3,7 @@
 > **Huginn --- Observe. Think. Act.**\
 > Lokiと共にセキュリティの世界を観測し、考え、行動するローカルAIエージェント。
 
-**Status:** Phase 3 (Observation) complete\
+**Status:** Phase 4 (Tool Calling / Scope-Safety Layer) complete\
 **Last updated:** 2026-09-18
 
 ------------------------------------------------------------------------
@@ -558,9 +558,9 @@ LLMとプログラム間の通信は可能な限り構造化する。
 -   [x] Structured JSON output
 -   [x] JSON schema validation
 -   [x] First observation tool
--   [ ] Tool abstraction
--   [ ] Tool calling
--   [ ] Scope / permission layer
+-   [x] Tool abstraction
+-   [x] Tool calling
+-   [x] Scope / permission layer
 -   [ ] Agent loop
 -   [ ] RAG
 -   [ ] AI-EDR integration
@@ -675,9 +675,52 @@ promptで「値は日本語で」と指示したにもかかわらず英語で�
 
 この時点でもツール実行は行っていない（`inspect_process`等の追加調査はPhase 4）。
 
-### 次の最小単位：Phase 4 --- Tool Calling
+### Phase 4 実装結果（2026-09-18）
 
-Huginn自身に追加調査の種類を選択させる。§8のScope/Safety（使用可能ツールのAllowlist、引数validation、危険度の高いActionへの人間承認）を最初に設計する必要があるため、着手前に方針を検討する。
+着手前にひろと以下を確定させた（詳細はやり取り参照。§8のScope/Safety
+Layerの初期方針）。
+
+1.  **Phase 4はツールの「提案」までとし、実行はしない。**
+    モデルは許可されたaction名+検証済み引数を出すだけで、実際に叩くかどうかは人間が別コマンドで判断する。ループでの自動実行はPhase
+    5以降
+2.  **最初に許可するツールは`inspect_process(pid)`のみ。**
+    Phase
+    3の実機テストで、モデルの`recommended_actions`が一貫して「その不審なpidを調べて」だったため
+3.  **承認の原則：読み取り専用・ローカル完結は自動、それ以外（外部に出る／書き込む／sudoが要る）は毎回人間の承認。**
+    Rate
+    Limit・timeoutの細部はれいの裁量
+4.  **sudoの扱い（当初案から変更）：** 当初「Huginnは絶対に権限昇格しない」で合意したが、「見えないと困る場面がある」というひろの指摘を受け、**「LLMの判断経路からは絶対に到達できないが、人間が明示的に承認すれば使える」**という形に変更した（2026-09-18、ひろ指示）。`next_action`のallowlistにsudo版は含めない
+5.  **ログのマスキングは不要。** `logs/`は`.gitignore`対象、リポジトリ自体もprivate
+
+実装：
+
+-   `schema.py` --- `ALLOWED_ACTION_NAMES = ["inspect_process",
+    "none"]`、`NEXT_ACTION_SCHEMA`（action/args.pid/reason）を追加し`JUDGMENT_SCHEMA`に組み込んだ
+-   `prompts.py` --- `JUDGMENT_SYSTEM_PROMPT`に`next_action`の説明を追加。「pidは渡されたconnections内に実在するものに限る、勝手に作るな」と明示（Controller側でも独立に再検証する二重の壁）
+-   `actions.py`（Agent
+    Controller相当）--- `validate_next_action()`：schemaのenum/型をControllerでも独立に再チェックし、`inspect_process`のpidは観測データのpid集合に含まれるものだけを許可（存在しないpidを検証なしで実行させない）。`inspect_process(pid)`：`/proc`を直接読む読み取り専用調査、sudoは使わず権限不足はそのまま事実として返す。`inspect_process_sudo(pid)`：人間の承認済み専用経路
+-   `_proc_reader.py` --- sudoで唯一昇格実行される最小スクリプト。標準ライブラリのみに依存し単体で完結させ、rootが何を実行するかを人間が読んで検証できるようにした（§4.4）。`sudo
+    python3 _proc_reader.py <pid>`の1回のみのsudo呼び出しで完結させ、sudoのパスワード入力自体を承認の一部として使う
+-   `main.py` --- `judge()`の結果から`next_action`をControllerが検証し、実行せず提案内容だけを表示。`--inspect-pid
+    PID`で人間が直接`inspect_process`を実行、`--inspect-pid-sudo
+    PID`は確認プロンプト（非対話端末では拒否）→sudo認証、の二段階を経て`inspect_process_sudo`を実行
+-   `tests/test_actions.py` ---
+    allowlist外のaction・未知のpid・型不正を拒否すること、`inspect_process`の成功/not_found/permission_denied/ログ記録、`inspect_process_sudo`が`subprocess.run`を1回だけ呼ぶこと（argvが`["sudo",
+    python実行ファイル, _proc_reader.pyのパス,
+    pid]`の形）、失敗・timeout時の構造化ステータス、`_proc_reader.py`を単体実行した際に自分自身のpidを正しく読めることを確認
+
+実機での動作確認：fixtureで`judge()`を実行し、モデルは`python3(pid=7788, 203.0.113.5:4444へのESTAB接続)`に対して`next_action={"action":"inspect_process","args":{"pid":7788},...}`を提案し、Controllerがobservation内のpid集合と突き合わせて検証に成功した（§4.2の設計が想定通り動作）。内容面では引き続き限界も見えた ---
+自由記述の`hypotheses[1].statement`は「203.0.113.5から4444ポートに接続され」と実際とは逆向きに書いていた一方、`next_action.args.pid`という機械的にチェックされるフィールドの方は正確だった（自由記述は信用できないが、構造化・検証されたフィールドは信用できる、という設計の効果が出た形）。また`hypotheses[2]`は根拠不足を理由に`confidence:
+"low"`を選んでおり、enumが単なる飾りではなく意味を持って使われていることも確認できた。`--inspect-pid-sudo`は非対話stdin（パイプ実行）で承認を拒否することを確認済み。実際のsudoパスワード入力を伴う経路は、パスワード入力の自動化を避けるためひろ自身の手動実行に委ねる。
+
+この時点で実際にツールを自動実行するAgent
+Loopはまだ無い（人間が`--inspect-pid`等を手で叩く必要がある）。
+
+### 次の最小単位：Phase 5 --- Agent Loop
+
+Observe → Analyze →
+（追加調査が必要か）→（YESならツール実行→再Observe）を自動的に繰り返す。ループの停止条件（最大Step数・Timeout・Token
+budget）と、承認が必要なActionが提案された場合にループのどこで人間の判断を挟むかは設計判断が要るため、着手前に方針を検討する。
 
 ------------------------------------------------------------------------
 
@@ -696,9 +739,8 @@ Huginn自身に追加調査の種類を選択させる。§8のScope/Safety（�
 9.  小さな実装単位でテストし、動作確認後に次へ進む。
 10. 既存AI-EDRとの統合は将来フェーズとし、現段階で既存コードへ大規模変更を加えない。
 
-**現在の推奨作業：Phase 1・Phase 2・Phase 3は完了。次はPhase 4 --- Tool
-Calling（Huginn自身による追加調査の選択、およびScope/Safety
-Layerの設計）から着手する。**
+**現在の推奨作業：Phase 1・Phase 2・Phase 3・Phase 4は完了。次はPhase 5 ---
+Agent Loop（Observe→Analyze→Decide→Executeの自動反復、停止条件と承認フローの設計）から着手する。**
 
 ------------------------------------------------------------------------
 

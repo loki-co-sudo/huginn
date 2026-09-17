@@ -44,6 +44,13 @@ Respond with a JSON object with exactly these keys:
 - "recommended_actions": free-text suggestions for what a human (or a
   future tool call) should investigate or do next. Do not invent a tool
   call format; plain sentences only.
+- "next_action": propose at most one follow-up tool call, or say none is
+  needed. "action" must be either "inspect_process" or "none". If
+  "inspect_process", "args.pid" MUST be a pid that literally appears in
+  one of the connections you were given — never invent a pid. If
+  "action" is "none", set "args.pid" to null. "reason" explains why.
+  This is only a proposal: it will be validated and is not executed by
+  you.
 
 Write all field values in Japanese. Do not take any action yourself.
 """

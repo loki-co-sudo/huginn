@@ -1,6 +1,6 @@
 import pytest
 
-from analysis import AnalysisValidationError, analyze
+from analysis import AnalysisValidationError, analyze, judge
 from ollama_client import ChatResult
 
 
@@ -75,3 +75,34 @@ def test_analyze_invalid_confidence_enum_raises():
 
     with pytest.raises(AnalysisValidationError):
         analyze("dummy observation text", client=client)
+
+
+VALID_JUDGMENT_RESPONSE = {
+    "hypotheses": VALID_RESPONSE["hypotheses"],
+    "recommended_actions": VALID_RESPONSE["recommended_actions"],
+    "next_action": {
+        "action": "inspect_process",
+        "args": {"pid": 7788},
+        "reason": "外部への不審な接続元プロセスを確認したい",
+    },
+}
+
+
+def test_judge_passes_through_observation_and_next_action():
+    observation = {"source": "ss -tunapH", "connections": [{"pid": 7788}]}
+    client = FakeClient(VALID_JUDGMENT_RESPONSE)
+
+    result = judge(observation, client=client)
+
+    assert result["observation"] == observation
+    assert result["hypotheses"] == VALID_JUDGMENT_RESPONSE["hypotheses"]
+    assert result["recommended_actions"] == VALID_JUDGMENT_RESPONSE["recommended_actions"]
+    assert result["next_action"] == VALID_JUDGMENT_RESPONSE["next_action"]
+
+
+def test_judge_missing_next_action_raises():
+    broken = {"hypotheses": [], "recommended_actions": []}  # next_action missing
+    client = FakeClient(broken)
+
+    with pytest.raises(AnalysisValidationError):
+        judge({"connections": []}, client=client)

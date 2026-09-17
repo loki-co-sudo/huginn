@@ -47,4 +47,5 @@ def judge(observation: dict, client: OllamaClient = None) -> dict:
         "observation": observation,
         "hypotheses": result.parsed["hypotheses"],
         "recommended_actions": result.parsed["recommended_actions"],
+        "next_action": result.parsed["next_action"],
     }
