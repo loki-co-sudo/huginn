@@ -3,7 +3,7 @@
 > **Huginn --- Observe. Think. Act.**\
 > Lokiと共にセキュリティの世界を観測し、考え、行動するローカルAIエージェント。
 
-**Status:** Phase 1 (Ollama API Client) complete\
+**Status:** Phase 2 (Structured Analysis) complete\
 **Last updated:** 2026-09-18
 
 ------------------------------------------------------------------------
@@ -556,7 +556,7 @@ LLMとプログラム間の通信は可能な限り構造化する。
 -   [x] Huginn system prompt / model definition
 -   [x] Python Ollama client
 -   [x] Structured JSON output
--   [ ] JSON schema validation
+-   [x] JSON schema validation
 -   [ ] First observation tool
 -   [ ] Tool abstraction
 -   [ ] Tool calling
@@ -616,14 +616,36 @@ token全体を毎回投入すると数分規模のprompt処理コストになり
 
 この時点ではツール実行は行っていない。
 
-### 次の最小単位：Phase 2 --- Structured Analysis
+### Phase 2 実装結果（2026-09-18）
 
-Observation / Hypothesis / Confidence / Recommended Action
-を含むJSON Schemaを定義し、`OllamaClient`
-の応答をそのschemaに対してvalidationする。schemaの形は設計判断が要るため、着手前に方針を検討する。
+`ss -tunap`
+風の合成fixture（`fixtures/sample_connections.txt`、RFC
+5737のTEST-NETアドレスを使用）を入力に、observations / hypotheses
+(statement, confidence\[low/medium/high\], reason) /
+recommended_actionsのJSON
+Schema（`schema.py`の`ANALYSIS_SCHEMA`）をOllamaの`format`へgrammar制約として渡し、応答を`jsonschema`で post-hoc
+validationする構成にした（grammarによる防止 + validationによる検知の二層、§4.3）。
 
-その後、最初のObservationとしてローカルのネットワーク接続情報（`ss`）を扱うPhase
-3へ進む。
+-   `schema.py` --- `ANALYSIS_SCHEMA`（Ollamaへの`format`と`jsonschema.validate()`の両方で同じ辞書を使用）
+-   `analysis.py` --- `analyze(text, client=...)`。schema違反時は`AnalysisValidationError`を送出し、raw
+    contentを保持する
+-   `prompts.py` --- `ANALYSIS_SYSTEM_PROMPT`
+    を追加。各フィールドの意味と「値は日本語で書く」ことを明示（grammarは構文のみ強制し意味は強制しないため）
+-   `fixtures/sample_connections.txt` --- Phase 2/3共用予定の合成観測データ
+-   `main.py` --- fixtureを分析しvalidation済み結果を出力するよう更新
+-   `tests/test_analysis.py` --- 必須キー欠落・confidence enum違反でschema
+    validationが失敗することを確認するテストを追加
+
+実機での動作確認（`qwen3.5:4b`、`main.py`を4回実行）：3回成功・1回はtimeout（既定120秒に対しeval約50秒超）。timeoutを240秒に拡張後は安定して完了した。schemaへの適合率はOllama側のgrammar制約により応答が返った回では100%（3/3）。ただし内容面では、4Bモデル特有のhallucinationを確認した --- 1回の応答で「RDP
+ハッカーの典型的な『SSH通過RDP』攻撃手口」という、入力fixtureに存在しない攻撃手法名を根拠なく挙げていた。schemaはJSONの*構造*を保証するだけで、内容の正しさは保証しないことを明記しておく（§4.3「LLMの回答を無条件に信用しない」の裏付け。将来的な対策はPhase
+6のRAGで検討）。
+
+この時点でもツール実行は行っていない。
+
+### 次の最小単位：Phase 3 --- Observation
+
+ローカルのネットワーク接続情報（`ss`）を実際に取得し、Structured
+Observationとして`analyze()`へ渡す。`ss`の生出力をどこまで構造化してから渡すか（生テキストのままか、Pythonでパースした構造化データにするか）は設計判断が要るため、着手前に方針を検討する。
 
 ------------------------------------------------------------------------
 
@@ -642,8 +664,7 @@ Observation / Hypothesis / Confidence / Recommended Action
 9.  小さな実装単位でテストし、動作確認後に次へ進む。
 10. 既存AI-EDRとの統合は将来フェーズとし、現段階で既存コードへ大規模変更を加えない。
 
-**現在の推奨作業：Phase 1は完了。次はPhase 2 --- Structured Analysis（JSON
-Schema定義とvalidation）から着手する。**
+**現在の推奨作業：Phase 1・Phase 2は完了。次はPhase 3 --- Observation（`ss`によるローカルのネットワーク接続情報の取得）から着手する。**
 
 ------------------------------------------------------------------------
 

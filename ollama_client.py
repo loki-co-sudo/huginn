@@ -63,7 +63,7 @@ class OllamaClient:
         self.num_ctx = num_ctx or config.NUM_CTX
         self.log_dir = log_dir or config.LOG_DIR
 
-    def chat(self, system_prompt: str, user_prompt: str) -> ChatResult:
+    def chat(self, system_prompt: str, user_prompt: str, format: Any = "json") -> ChatResult:
         payload = {
             "model": self.model,
             "messages": [
@@ -72,7 +72,7 @@ class OllamaClient:
             ],
             "stream": False,
             "think": False,
-            "format": "json",
+            "format": format,
             "options": {"num_ctx": self.num_ctx},
         }
 
