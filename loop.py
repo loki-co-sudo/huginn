@@ -70,7 +70,9 @@ def run_loop(
 
         query_text = " ".join(h.get("statement", "") for h in judgment.get("hypotheses", []))
         retrieved = retrieve(query_text) if query_text.strip() else []
-        observation["reference"] = [{"path": d.path, "snippet": d.snippet} for d in retrieved]
+        observation["reference"] = [
+            {"path": d.path, "corpus": d.corpus, "snippet": d.snippet} for d in retrieved
+        ]
         if retrieved:
             step_record["retrieved"] = [{"path": d.path, "score": round(d.score, 2)} for d in retrieved]
 

@@ -124,7 +124,9 @@ def test_loop_injects_retrieved_reference_into_observation():
         hypotheses=[{"statement": "Metasploit 4444", "confidence": "medium", "reason": "test"}],
     )
     client = ScriptedClient([judgment])
-    fake_docs = [RetrievedDoc(path="RoomA/translations/meterpreter.md", score=1.5, snippet="4444を使う")]
+    fake_docs = [
+        RetrievedDoc(path="RoomA/translations/meterpreter.md", corpus="thm", score=1.5, snippet="4444を使う")
+    ]
 
     with patch("loop.retrieve", return_value=fake_docs) as mock_retrieve:
         result = loop.run_loop(OBSERVATION, client=client)
@@ -132,7 +134,7 @@ def test_loop_injects_retrieved_reference_into_observation():
     mock_retrieve.assert_called_once()
     assert "4444" in mock_retrieve.call_args.args[0] or "Metasploit" in mock_retrieve.call_args.args[0]
     assert result.observation["reference"] == [
-        {"path": "RoomA/translations/meterpreter.md", "snippet": "4444を使う"}
+        {"path": "RoomA/translations/meterpreter.md", "corpus": "thm", "snippet": "4444を使う"}
     ]
     assert result.steps[0]["retrieved"] == [{"path": "RoomA/translations/meterpreter.md", "score": 1.5}]
 

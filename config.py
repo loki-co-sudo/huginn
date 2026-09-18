@@ -24,10 +24,19 @@ OBSERVE_CONNECTION_LIMIT = int(os.environ.get("HUGINN_OBSERVE_CONNECTION_LIMIT",
 LOOP_MAX_STEPS = int(os.environ.get("HUGINN_LOOP_MAX_STEPS", "5"))
 LOOP_TIMEOUT_SEC = float(os.environ.get("HUGINN_LOOP_TIMEOUT_SEC", "600"))
 
-# Phase 6: RAGの検索対象。ひろのTHM学習メモ(read-only)。2026-09-18時点で78ファイル・約2.5MB
-# ---埋め込みモデル/ベクトルDBを新規導入するほどの規模ではないため、キーワード検索で十分と判断した。
-RAG_CORPUS_ROOT = os.path.expanduser(os.environ.get("HUGINN_RAG_CORPUS_ROOT", "~/projects/thm"))
-RAG_CORPUS_GLOB = "**/translations/*.md"
+# Phase 6: RAGの検索対象(read-only、複数コーパスを横断検索する)。埋め込みモデル/ベクトルDBは
+# 導入せず、どちらも数十〜百数十ファイル・数MB規模のためキーワード検索で十分と判断した。
+RAG_CORPORA = [
+    # ひろのTHM学習メモ。2026-09-18時点で78ファイル・約2.5MB。
+    {"name": "thm", "root": os.path.expanduser("~/projects/thm"), "glob": "**/translations/*.md"},
+    # ai-security-audit(別プロジェクト、ペンテスト/監査ツール)の過去調査レポート。
+    # 2026-09-18時点で77ファイル・約200KB。read-only、Huginn側からは一切書き込まない。
+    {
+        "name": "ai-security-audit",
+        "root": os.path.expanduser("~/projects/ai-security-audit/reports"),
+        "glob": "**/*.md",
+    },
+]
 RAG_TOP_N = int(os.environ.get("HUGINN_RAG_TOP_N", "3"))
 # 1文書からLLMのcontextへ渡すsnippetの最大文字数。
 RAG_SNIPPET_CHARS = 300

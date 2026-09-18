@@ -3,7 +3,7 @@
 > **Huginn --- Observe. Think. Act.**\
 > Lokiと共にセキュリティの世界を観測し、考え、行動するローカルAIエージェント。
 
-**Status:** Phase 6 (RAG) complete\
+**Status:** Phase 6.1 (multi-corpus RAG) complete\
 **Last updated:** 2026-09-18
 
 ------------------------------------------------------------------------
@@ -576,7 +576,8 @@ LLMとプログラム間の通信は可能な限り構造化する。
 -   [x] Scope / permission layer
 -   [x] Agent loop
 -   [x] RAG
--   [ ] AI-EDR integration
+-   [x] RAG: 複数コーパス横断検索(THM + ai-security-audit)
+-   [ ] AI-EDR / ai-security-audit integration
 
 ------------------------------------------------------------------------
 
@@ -782,9 +783,26 @@ Meterpreterセットアップを含んでいる可能性が高い」という新
 ループは2ステップで`rejected`により停止したが、Phase
 5で見た「同じpidを重複提案」とは**別の失敗モード**だった：モデルが`next_action.reason`に「実際には'none'とします」と書きながら、`next_action.action`は`"inspect_process"`のまま`args.pid`を`null`にするという、自由記述とJSONフィールドが矛盾した出力をした。Controllerの型チェック(`pid`が`int`であることの検証)がこれを`ActionValidationError`として拒否し、実行はされなかった。schemaのenumだけでは防げない種類の不整合を、Controller側の再検証が拾った実例（§4.2の設計が想定通り機能した2つ目の証拠）。
 
-### 次の最小単位：Phase 7 --- AI-EDR Integration
+### Phase 6.1 --- 複数コーパス横断RAG（2026-09-18、ひろ指示）
 
-§12はここを「既存の`Loki-Hearing/ai-edr/agent_controller`との統合可能性を検討する」と明記しており、実装ではなく**判断のフェーズ**。既存コードへ大規模変更を加える前に、統合方法そのものをひろと検討する必要がある。
+Phase 7（統合方針の検討）に入る過程で、`Loki-Hearing/ai-edr`ではなく**別プロジェクト`ai-security-audit`**（ペンテスト/監査ツール、こちらもひろの依頼でClaude
+Codeが実装）との関係を検討する流れになった。3方向の統合案（Huginnの知見をai-security-auditへ輸出／ai-security-auditのデータをHuginnの学習に取り込む／Huginnをai-security-auditの選択肢として組み込む）のうち、**「ai-security-auditのデータをHuginnの学習に取り込む」はai-security-audit側のコード変更が一切不要**（read-onlyでファイルを読むだけ）と判断し、Huginn側だけの作業として先行実装した。「Huginnの知見をai-security-auditへ輸出」する案は、`ai-security-audit/docs/PRACTICAL_ROADMAP.md`
+§9（保留事項）に構想を追記済み（向こう側のP3.2完了後に再検討、という依存関係も明記した）。「Huginnを選択肢として組み込む」案はai-security-audit側の実装が必要なため、Phase
+7の判断事項として残っている。
+
+実装：`retrieve.py`を単一コーパスから**複数コーパス横断検索**に変更した。
+
+-   `config.py` --- `RAG_CORPUS_ROOT`/`RAG_CORPUS_GLOB`(単一)を`RAG_CORPORA`(list)に置き換え。THM学習メモに加え、`~/projects/ai-security-audit/reports/**/*.md`（read-only、77ファイル・約200KB、過去のCODE
+    AUDIT/ATTACK MODE調査レポート）を追加
+-   `retrieve.py` --- コーパスごとに独立してIDFを計算する(`_search_corpus()`)。理由：コーパス間で語の一般性・文書密度が違う（THMは説明的な文章で同じ語を繰り返す傾向があり、ai-security-auditのレポートは簡潔）ため、素点をそのまま合算すると常に大きい/冗長なコーパスが勝ってしまうことを実機で確認した（`scanme.nmap.org
+    CVE port scan`で検索した際、ai-security-audit側に明確に関連する文書があるにもかかわらず上位3件が全てTHM側になった）。対策として、**コーパスごとに最高得点を1.0とする相対値へ正規化してから横断比較**するようにした。`RetrievedDoc`に`corpus`フィールドを追加し、どちらの情報源から来たかを常に追跡できるようにした
+-   `tests/test_retrieve.py` --- 複数コーパスを検索して`corpus`が正しくタグ付けされること、正規化により小さいコーパスの文書も上位に来ることを確認するテストを追加
+
+実機での動作確認：fixtureで`--loop`を実行し、1ステップ目で`nmap.md`(THM)と`investigation_20260817_063044.md`/`poc_20260817_063044.md`(ai-security-audit)が同時に検索結果へ現れることを確認した。正規化前は同じクエリでai-security-audit側が一件もヒットしなかった。
+
+### 次の最小単位：Phase 7 --- AI-EDR / ai-security-audit Integration
+
+§12はここを「既存の`Loki-Hearing/ai-edr/agent_controller`との統合可能性を検討する」と明記しているが、実際の会話では対象が`ai-security-audit`に変わった。いずれにせよ実装ではなく**判断のフェーズ**。「Huginnをai-security-auditの選択肢として組み込む」（GUIの1モードとして、等）は、既存コードへ大規模変更を加える前に統合方法そのものをひろと検討する必要がある。
 
 ------------------------------------------------------------------------
 

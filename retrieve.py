@@ -1,6 +1,6 @@
-"""Phase 6: THM学習メモ(read-only)を対象にしたキーワード検索(RAG)。
+"""Phase 6: 複数のMarkdownコーパス(read-only)を横断検索するキーワードRAG。
 
-コーパスが小さい(78ファイル・約2.5MB)ため埋め込みモデル/ベクトルDBは導入せず、
+コーパスが小さい(各数十〜百数十ファイル・数MB規模)ため埋め込みモデル/ベクトルDBは導入せず、
 キーワードの部分一致でスコアリングする。日本語は分かち書きされていないため単語分割(tokenization)は
 やらず、部分文字列一致で十分実用になる --- 技術用語やポート番号は本文中でも英数字のまま
 出現することが多いため(HUGINN_CONCEPT.md 16章)。
@@ -21,6 +21,7 @@ _COMMON_TERM_FILE_RATIO = 0.3
 @dataclass
 class RetrievedDoc:
     path: str
+    corpus: str
     score: float
     snippet: str
 
@@ -30,8 +31,8 @@ def extract_keywords(text: str) -> list[str]:
     return list({m.group(0).lower() for m in _KEYWORD_PATTERN.finditer(text)})
 
 
-def _corpus_files() -> list[str]:
-    pattern = os.path.join(config.RAG_CORPUS_ROOT, config.RAG_CORPUS_GLOB)
+def _corpus_files(corpus: dict) -> list[str]:
+    pattern = os.path.join(corpus["root"], corpus["glob"])
     return sorted(glob.glob(pattern, recursive=True))
 
 
@@ -58,14 +59,11 @@ def _snippet(text: str, keywords: list[str]) -> str:
     return text[start:end].replace("\n", " ").strip()
 
 
-def retrieve(query_text: str, top_n: int = None) -> list[RetrievedDoc]:
-    """query_textから抽出したキーワードでコーパスを検索し、IDF加重スコア上位top_n件を返す(読み取り専用)。"""
-    top_n = config.RAG_TOP_N if top_n is None else top_n
-    keywords = extract_keywords(query_text)
-    if not keywords:
-        return []
-
-    files = _corpus_files()
+def _search_corpus(corpus: dict, keywords: list[str]) -> list[RetrievedDoc]:
+    """1コーパス内でIDF加重スコアリングする。文書頻度はコーパスごとに独立して計算する
+    (コーパス間で語の一般性が異なるため。例: "target"はai-security-auditでは大半の
+    ファイルに出るが、THMではそうではない)。"""
+    files = _corpus_files(corpus)
     if not files:
         return []
 
@@ -93,7 +91,30 @@ def retrieve(query_text: str, top_n: int = None) -> list[RetrievedDoc]:
         if score <= 0:
             continue
         snippet = _snippet(texts[path], keywords)
-        scored.append(RetrievedDoc(path=path, score=score, snippet=snippet))
+        scored.append(RetrievedDoc(path=path, corpus=corpus["name"], score=score, snippet=snippet))
+
+    return scored
+
+
+def retrieve(query_text: str, top_n: int = None) -> list[RetrievedDoc]:
+    """query_textから抽出したキーワードで全コーパスを横断検索し、スコア上位top_n件を返す(読み取り専用)。"""
+    top_n = config.RAG_TOP_N if top_n is None else top_n
+    keywords = extract_keywords(query_text)
+    if not keywords:
+        return []
+
+    scored = []
+    for corpus in config.RAG_CORPORA:
+        corpus_results = _search_corpus(corpus, keywords)
+        if not corpus_results:
+            continue
+        # コーパスごとに文書数・文章密度が違うと素点のまま合算した場合に大きい/冗長な
+        # コーパスが常に勝ってしまうため、そのコーパス内の最高得点を1.0とする相対値に
+        # 揃えてから横断比較する。
+        max_score = max(d.score for d in corpus_results)
+        for d in corpus_results:
+            d.score = d.score / max_score
+        scored.extend(corpus_results)
 
     scored.sort(key=lambda d: d.score, reverse=True)
     return scored[:top_n]
