@@ -6,12 +6,24 @@ import time
 from dataclasses import dataclass, field
 
 import config
-from actions import RISK, ActionValidationError, NoAction, inspect_process, validate_next_action
+from actions import (
+    RISK,
+    ActionValidationError,
+    NoAction,
+    inspect_process,
+    list_processes,
+    read_logs,
+    validate_next_action,
+)
 from analysis import AnalysisValidationError, judge
 from ollama_client import OllamaClient, OllamaClientError
 from retrieve import retrieve
 
-TOOL_HANDLERS = {"inspect_process": inspect_process}
+TOOL_HANDLERS = {
+    "inspect_process": inspect_process,
+    "list_processes": list_processes,
+    "read_logs": read_logs,
+}
 
 
 def _approx_tokens(observation: dict) -> int:
@@ -96,11 +108,15 @@ def run_loop(
             break
 
         handler = TOOL_HANDLERS[validated["action"]]
-        result = handler(validated["pid"])
+        result = handler(**validated["args"])
         observation["tool_results"].append(
-            {"step": step_num, "action": validated["action"], "args": {"pid": validated["pid"]}, "result": result}
+            {"step": step_num, "action": validated["action"], "args": validated["args"], "result": result}
         )
-        step_record["executed"] = {"action": validated["action"], "pid": validated["pid"], "result": result}
+        step_record["executed"] = {
+            "action": validated["action"],
+            "args": validated["args"],
+            "result": result,
+        }
         loop_result.steps.append(step_record)
         _trim_observation(observation, config.LOOP_TOKEN_BUDGET)
 

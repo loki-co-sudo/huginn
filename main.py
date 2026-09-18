@@ -9,6 +9,8 @@ from actions import (
     NoAction,
     inspect_process,
     inspect_process_sudo,
+    list_processes,
+    read_logs,
     validate_next_action,
 )
 from analysis import AnalysisValidationError, judge
@@ -54,8 +56,8 @@ def _run_analysis(live: bool) -> int:
         print("[huginn] no further action proposed", file=sys.stderr)
     else:
         print(
-            f"[huginn] validated proposal: {validated['action']}(pid={validated['pid']}) "
-            f"-- not executed. Run with --inspect-pid {validated['pid']} to execute it yourself.",
+            f"[huginn] validated proposal: {validated['action']}({validated['args']}) "
+            "-- not executed. Run it yourself via the matching --<action> flag.",
             file=sys.stderr,
         )
     return 0
@@ -131,6 +133,17 @@ def main():
         help="確認プロンプト+sudo認証を経て、権限昇格ありでinspect_process相当を実行する(LLMからは提案できない)",
     )
     parser.add_argument(
+        "--list-processes",
+        action="store_true",
+        help="judge()を介さず、list_processes()を人間の判断で直接実行する",
+    )
+    parser.add_argument(
+        "--read-logs",
+        choices=["recent", "errors", "kernel"],
+        metavar="SOURCE",
+        help="judge()を介さず、read_logs(source)を人間の判断で直接実行する(recent/errors/kernel)",
+    )
+    parser.add_argument(
         "--loop",
         action="store_true",
         help="単発のjudge()ではなく、Agent Loop(Observe/Analyze/Decide/Executeの自動反復)を実行する",
@@ -143,6 +156,14 @@ def main():
 
     if args.inspect_pid_sudo is not None:
         return _run_sudo_inspection(args.inspect_pid_sudo)
+
+    if args.list_processes:
+        print(json.dumps(list_processes(), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.read_logs is not None:
+        print(json.dumps(read_logs(args.read_logs), ensure_ascii=False, indent=2))
+        return 0
 
     if args.loop:
         return _run_loop(args.live)

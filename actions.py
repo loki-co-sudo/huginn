@@ -7,13 +7,25 @@ import sys
 import time
 
 import config
-from schema import ALLOWED_ACTION_NAMES
+from schema import ALLOWED_ACTION_NAMES, ALLOWED_LOG_SOURCES
 
 _PROC_READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_proc_reader.py")
 
-# Phase 5: risk=="read_only_local"のみループが自動実行してよい(§8の承認方針)。
-# それ以外は将来のツール追加時にここへ書く --- ループはこれを見て停止する。
-RISK = {"inspect_process": "read_only_local"}
+# journalctlの引数。ここに無いsourceは受理しない(任意コマンド実行・任意path読み取りを防ぐ)。
+_JOURNALCTL_ARGS = {
+    "recent": ["-n", "50"],
+    "errors": ["-n", "50", "-p", "err"],
+    "kernel": ["-n", "50", "-k"],
+}
+
+# Phase 5/6.2: risk=="read_only_local"のみループが自動実行してよい(§8の承認方針)。
+# いずれもこのマシン自身への読み取り専用操作。対象ホストを選ぶ種類のツール
+# (run_nmap等)は別のrisk区分になる想定で、追加時はここに書く。
+RISK = {
+    "inspect_process": "read_only_local",
+    "list_processes": "read_only_local",
+    "read_logs": "read_only_local",
+}
 
 
 class ActionValidationError(Exception):
@@ -27,8 +39,19 @@ class NoAction:
         return "NoAction()"
 
 
+def _already_executed(observation: dict, action: str, args: dict) -> bool:
+    return any(
+        r.get("action") == action and (r.get("args") or {}) == args
+        for r in observation.get("tool_results", [])
+    )
+
+
 def validate_next_action(next_action: dict, observation: dict):
-    """next_actionをobservationのpid集合と突き合わせて検証する。schemaのenum/型はここでも独立に再チェックする(§4.2)。"""
+    """next_actionを検証する。schemaのenum/型・pidの実在・重複実行はここでも独立に再チェックする(§4.2)。
+
+    有効ならNoActionまたは{'action','args','reason'}(argsはハンドラへ**展開して渡す形)を返し、
+    無効なら実行せずActionValidationErrorを送出する。
+    """
     action = next_action.get("action")
     if action not in ALLOWED_ACTION_NAMES:
         raise ActionValidationError(f"'{action}' is not an allowlisted action")
@@ -36,8 +59,11 @@ def validate_next_action(next_action: dict, observation: dict):
     if action == "none":
         return NoAction()
 
+    reason = next_action.get("reason", "")
+    raw_args = next_action.get("args") or {}
+
     if action == "inspect_process":
-        pid = (next_action.get("args") or {}).get("pid")
+        pid = raw_args.get("pid")
         if not isinstance(pid, int):
             raise ActionValidationError(f"inspect_process requires an integer pid, got {pid!r}")
 
@@ -47,13 +73,26 @@ def validate_next_action(next_action: dict, observation: dict):
                 f"pid {pid} does not appear in the given observation; refusing to inspect an unverified pid"
             )
 
-        already_done = {
-            (r.get("action"), (r.get("args") or {}).get("pid")) for r in observation.get("tool_results", [])
-        }
-        if (action, pid) in already_done:
+        args = {"pid": pid}
+        if _already_executed(observation, action, args):
             raise ActionValidationError(f"inspect_process(pid={pid}) was already executed in this loop")
+        return {"action": action, "args": args, "reason": reason}
 
-        return {"action": "inspect_process", "pid": pid, "reason": next_action.get("reason", "")}
+    if action == "list_processes":
+        args = {}
+        if _already_executed(observation, action, args):
+            raise ActionValidationError("list_processes was already executed in this loop")
+        return {"action": action, "args": args, "reason": reason}
+
+    if action == "read_logs":
+        source = raw_args.get("log_source")
+        if source not in ALLOWED_LOG_SOURCES:
+            raise ActionValidationError(f"'{source}' is not an allowlisted log source")
+
+        args = {"source": source}
+        if _already_executed(observation, action, args):
+            raise ActionValidationError(f"read_logs(source={source}) was already executed in this loop")
+        return {"action": action, "args": args, "reason": reason}
 
     raise ActionValidationError(f"no handler registered for allowlisted action '{action}'")
 
@@ -100,6 +139,74 @@ def inspect_process(pid: int) -> dict:
         "exe": exe,
     }
     _log_tool_call("inspect_process", {"pid": pid}, result)
+    return result
+
+
+def list_processes() -> dict:
+    """/procを列挙し稼働中プロセスの一覧を返す(読み取り専用、sudoは使わない)。
+
+    inspect_processはネットワーク接続に紐づくpidしか調べられないため、接続を持たない
+    プロセス(永続化目的のバックグラウンドプロセス等)を見つけるための入口として追加した。
+    """
+    processes = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        pid = int(entry)
+        proc_dir = f"/proc/{pid}"
+        try:
+            with open(f"{proc_dir}/comm", encoding="utf-8") as f:
+                comm = f.read().strip()
+            uid = None
+            with open(f"{proc_dir}/status", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("Uid:"):
+                        uid = int(line.split()[1])
+                        break
+        except (FileNotFoundError, PermissionError):
+            # 列挙中にプロセスが終了した、または権限不足。全体は失敗させずスキップする。
+            continue
+        processes.append({"pid": pid, "comm": comm, "uid": uid})
+
+    result = {"status": "ok", "count": len(processes), "processes": processes}
+    # 全件をログに書くとjsonlが肥大化するため、件数のみ記録する(processesの中身はresultとして呼び出し元へは渡る)。
+    _log_tool_call("list_processes", {}, {"status": "ok", "count": len(processes)})
+    return result
+
+
+def read_logs(source: str) -> dict:
+    """journalctlから直近のログを読む(読み取り専用、sudoは使わない)。
+
+    sourceは固定allowlist(_JOURNALCTL_ARGS)のみ受理し、任意pathの読み取りは行わない。
+    """
+    if source not in _JOURNALCTL_ARGS:
+        result = {"status": "invalid_source", "source": source}
+        _log_tool_call("read_logs", {"source": source}, result)
+        return result
+
+    cmd = ["journalctl", "--no-pager", "--output=short-iso"] + _JOURNALCTL_ARGS[source]
+    try:
+        completed = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+    except subprocess.TimeoutExpired:
+        result = {"status": "timeout", "source": source}
+        _log_tool_call("read_logs", {"source": source}, result)
+        return result
+
+    if completed.returncode != 0:
+        # sudoは使わず、権限不足やjournalctl自体の失敗はそのまま事実として返す(§13)。
+        result = {
+            "status": "permission_denied",
+            "source": source,
+            "stderr": completed.stderr.strip()[:300],
+        }
+        _log_tool_call("read_logs", {"source": source}, result)
+        return result
+
+    lines = [line for line in completed.stdout.splitlines() if line]
+    result = {"status": "ok", "source": source, "line_count": len(lines), "lines": lines}
+    _log_tool_call(
+        "read_logs", {"source": source}, {"status": "ok", "source": source, "line_count": len(lines)}
+    )
     return result
 
 

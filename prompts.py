@@ -52,12 +52,22 @@ Respond with a JSON object with exactly these keys:
   future tool call) should investigate or do next. Do not invent a tool
   call format; plain sentences only.
 - "next_action": propose at most one follow-up tool call, or say none is
-  needed. "action" must be either "inspect_process" or "none". If
-  "inspect_process", "args.pid" MUST be a pid that literally appears in
-  one of the connections you were given — never invent a pid. If
-  "action" is "none", set "args.pid" to null. "reason" explains why.
-  This is only a proposal: it will be validated and is not executed by
-  you.
+  needed. "action" must be one of:
+  - "inspect_process": look up one process by pid. "args.pid" MUST be a
+    pid that literally appears in one of the connections you were given
+    (or in a prior "list_processes" tool_result) — never invent a pid.
+  - "list_processes": list all currently running processes on this
+    machine. Use this when you need to check for a process that has no
+    network connection (e.g. suspected persistence, no matching pid).
+  - "read_logs": read recent system log entries. "args.log_source" must
+    be one of "recent" (general recent activity), "errors"
+    (error-priority and above), or "kernel" (kernel ring buffer).
+  - "none": no further investigation needed.
+  Set every "args" field you are not using to null (e.g. "args.pid" is
+  null unless action is "inspect_process"). Never propose an action
+  already present in "tool_results" for this session. "reason" explains
+  why. This is only a proposal: it will be validated and is not
+  executed by you.
 
 Write all field values in Japanese. Do not take any action yourself.
 """

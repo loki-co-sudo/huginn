@@ -10,6 +10,8 @@ from actions import (
     NoAction,
     inspect_process,
     inspect_process_sudo,
+    list_processes,
+    read_logs,
     validate_next_action,
 )
 
@@ -35,7 +37,37 @@ def test_validate_next_action_known_pid_is_accepted():
         "reason": "不審な外部接続のプロセスを確認したい",
     }
     result = validate_next_action(next_action, OBSERVATION)
-    assert result == {"action": "inspect_process", "pid": 7788, "reason": "不審な外部接続のプロセスを確認したい"}
+    assert result == {
+        "action": "inspect_process",
+        "args": {"pid": 7788},
+        "reason": "不審な外部接続のプロセスを確認したい",
+    }
+
+
+def test_validate_next_action_list_processes_is_accepted():
+    next_action = {"action": "list_processes", "args": {"pid": None}, "reason": "接続に紐づかないプロセスも見たい"}
+    result = validate_next_action(next_action, OBSERVATION)
+    assert result == {"action": "list_processes", "args": {}, "reason": "接続に紐づかないプロセスも見たい"}
+
+
+def test_validate_next_action_rejects_duplicate_list_processes():
+    observation = dict(OBSERVATION)
+    observation["tool_results"] = [{"step": 1, "action": "list_processes", "args": {}, "result": {}}]
+    next_action = {"action": "list_processes", "args": {"pid": None}, "reason": "x"}
+    with pytest.raises(ActionValidationError):
+        validate_next_action(next_action, observation)
+
+
+def test_validate_next_action_read_logs_known_source_is_accepted():
+    next_action = {"action": "read_logs", "args": {"log_source": "recent"}, "reason": "最近の様子を見たい"}
+    result = validate_next_action(next_action, OBSERVATION)
+    assert result == {"action": "read_logs", "args": {"source": "recent"}, "reason": "最近の様子を見たい"}
+
+
+def test_validate_next_action_rejects_unknown_log_source():
+    next_action = {"action": "read_logs", "args": {"log_source": "/etc/shadow"}, "reason": "x"}
+    with pytest.raises(ActionValidationError):
+        validate_next_action(next_action, OBSERVATION)
 
 
 def test_validate_next_action_rejects_pid_not_in_observation():
@@ -94,6 +126,54 @@ def test_inspect_process_logs_tool_call(tmp_path, monkeypatch):
     log_path = tmp_path / "tool_calls.jsonl"
     assert log_path.exists()
     assert "inspect_process" in log_path.read_text()
+
+
+def test_list_processes_includes_self_pid(tmp_path, monkeypatch):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    result = list_processes()
+    assert result["status"] == "ok"
+    pids = {p["pid"] for p in result["processes"]}
+    assert os.getpid() in pids
+
+
+def test_list_processes_logs_summary_not_full_list(tmp_path, monkeypatch):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    list_processes()
+
+    log_path = tmp_path / "tool_calls.jsonl"
+    record = json.loads(log_path.read_text().strip().splitlines()[-1])
+    assert record["action"] == "list_processes"
+    assert "processes" not in record["result"]
+    assert "count" in record["result"]
+
+
+def test_read_logs_recent_succeeds_on_this_machine(tmp_path, monkeypatch):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    result = read_logs("recent")
+    assert result["status"] in ("ok", "permission_denied")
+    if result["status"] == "ok":
+        assert isinstance(result["lines"], list)
+
+
+def test_read_logs_rejects_unknown_source(tmp_path, monkeypatch):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    result = read_logs("/etc/shadow")
+    assert result == {"status": "invalid_source", "source": "/etc/shadow"}
+
+
+def test_read_logs_uses_journalctl_without_shell(tmp_path, monkeypatch):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    fake = MagicMock(returncode=0, stdout="line1\nline2\n", stderr="")
+
+    with patch("actions.subprocess.run", return_value=fake) as mock_run:
+        result = read_logs("errors")
+
+    args, kwargs = mock_run.call_args
+    assert args[0][0] == "journalctl"
+    assert "-p" in args[0] and "err" in args[0]
+    assert "shell" not in kwargs
+    assert result["status"] == "ok"
+    assert result["line_count"] == 2
 
 
 def test_inspect_process_sudo_invokes_sudo_exactly_once(tmp_path, monkeypatch):

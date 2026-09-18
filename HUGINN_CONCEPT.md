@@ -3,7 +3,7 @@
 > **Huginn --- Observe. Think. Act.**\
 > Lokiと共にセキュリティの世界を観測し、考え、行動するローカルAIエージェント。
 
-**Status:** Phase 6.1 (multi-corpus RAG) complete\
+**Status:** Phase 6.2 (list_processes / read_logs tools) complete\
 **Last updated:** 2026-09-18
 
 ------------------------------------------------------------------------
@@ -577,6 +577,8 @@ LLMとプログラム間の通信は可能な限り構造化する。
 -   [x] Agent loop
 -   [x] RAG
 -   [x] RAG: 複数コーパス横断検索(THM + ai-security-audit)
+-   [x] Tool: list_processes / read_logs
+-   [ ] Tool: run_nmap / capture_traffic(対象スコープの判断待ち)
 -   [ ] AI-EDR / ai-security-audit integration
 
 ------------------------------------------------------------------------
@@ -800,9 +802,32 @@ Codeが実装）との関係を検討する流れになった。3方向の統合
 
 実機での動作確認：fixtureで`--loop`を実行し、1ステップ目で`nmap.md`(THM)と`investigation_20260817_063044.md`/`poc_20260817_063044.md`(ai-security-audit)が同時に検索結果へ現れることを確認した。正規化前は同じクエリでai-security-audit側が一件もヒットしなかった。
 
+### Phase 6.2 --- ツール追加: list_processes / read_logs（2026-09-18、ひろ指示）
+
+§7の初期ツール候補のうち`list_processes()`と`read_logs()`を追加した。「どのツールを積むか」の判断基準は§4.2/§8で既に確立済み（このマシン自身への読み取り専用操作はrisk="read_only_local"として自動実行可）だったため、ひろへの追加確認は不要と判断し実装した。`run_nmap`/`capture_traffic`は対象ホストのスコープ許可という別種の判断が要るため見送り、Phase
+7の判断事項とした。
+
+設計変更：`next_action.args`をactionごとに異なる単一フィールド（pidのみ）から、**使わないフィールドはnullにする固定の複合オブジェクト**（`pid`・`log_source`）へ変更した。理由：grammar制約付きJSON
+Schemaは`if/then`等の条件分岐に対応しない(実績ベースで単純な固定shapeが安定して機能することをPhase
+2〜6で確認済み)ため、ツールごとにフィールドを持つ「幅広固定struct」方式を採った。`validate_next_action()`はactionに応じて必要なフィールドだけを読み、他は無視する（実機テストで、モデルが無関係なフィールドにも値を入れてくる場合があることを確認したため、この「使う分だけ読む」設計が実際に効いた --- 詳細は下記）。
+
+実装：
+
+-   `actions.py` --- `list_processes()`（`/proc`を列挙、読み取り専用、sudoなし。ネットワーク接続に紐づかないプロセス発見用）、`read_logs(source)`（`journalctl`をargv形式で呼ぶ。`source`は`recent`/`errors`/`kernel`の固定allowlistのみ受理し、任意path読み取りは不可）。ログ全文はtool_calls.jsonlへは書かず件数のみ記録(肥大化防止)
+-   `schema.py` --- `ALLOWED_ACTION_NAMES`に追加、`ALLOWED_LOG_SOURCES`定義、`NEXT_ACTION_SCHEMA.args`を複合オブジェクト化
+-   `prompts.py` --- 4つのaction(inspect_process/list_processes/read_logs/none)の使い分けを明示
+-   `loop.py` --- `TOOL_HANDLERS`に2つ追加。実行呼び出しを`handler(validated["pid"])`から`handler(**validated["args"])`という汎用形に変更(ツール追加のたびにloop.py本体を書き換えずに済む)
+-   `main.py` --- `--list-processes`/`--read-logs {recent,errors,kernel}`で人間が直接実行できるCLIを追加
+-   `tests/test_actions.py`・`tests/test_loop.py` --- 新アクションのvalidation（許可済みsource以外拒否、重複実行拒否）、ハンドラ単体、ループ内での実行を確認するテストを追加
+
+実機での動作確認：`--list-processes`（454プロセス検出）、`--read-logs recent`（50行取得）とも単体で正常動作。副産物として、`loki-killswitch.service`/`loki-protection.service`が`ModuleNotFoundError`でクラッシュループしていること（再起動カウンタ9万〜17万回）を発見した（本タスクとは別件、ひろへ報告済み）。
+
+`--loop --live`（実機`ss`）では3ステップで`no_action`により自然終了：1ステップ目でモデルが`list_processes`を提案・実行（454件）、2ステップ目で`read_logs(log_source=kernel)`を提案・実行（50行）、3ステップ目で追加調査不要と判断。**モデルは`args`の無関係なフィールドにも値を入れてくることがあった**（例：`list_processes`を提案しつつ`args.log_source`に`"recent"`を、`read_logs`を提案しつつ`args.pid`に`2420008`を入れる）。Controller側が「そのactionに必要なフィールドだけを読む」設計だったため、これらの余分な値は実害なく無視された。schemaのenumだけでなく、Controllerが値の意味まで踏み込んで検証する設計の効果がここでも確認できた。自由記述の`reason`は今回も言語指定を無視する例（中国語混じりの応答）があった。
+
 ### 次の最小単位：Phase 7 --- AI-EDR / ai-security-audit Integration
 
-§12はここを「既存の`Loki-Hearing/ai-edr/agent_controller`との統合可能性を検討する」と明記しているが、実際の会話では対象が`ai-security-audit`に変わった。いずれにせよ実装ではなく**判断のフェーズ**。「Huginnをai-security-auditの選択肢として組み込む」（GUIの1モードとして、等）は、既存コードへ大規模変更を加える前に統合方法そのものをひろと検討する必要がある。
+§12はここを「既存の`Loki-Hearing/ai-edr/agent_controller`との統合可能性を検討する」と明記しているが、実際の会話では対象が`ai-security-audit`に変わった。いずれにせよ実装ではなく**判断のフェーズ**。「Huginnをai-security-auditの選択肢として組み込む」（GUIの1モードとして、等）は、既存コードへ大規模変更を加える前に統合方法そのものをひろと検討する必要がある。`run_nmap`/`capture_traffic`の追加も、対象スコープの許可（localhost限定か、THM
+VPN範囲か等）をひろと決めてから着手する。
 
 ------------------------------------------------------------------------
 

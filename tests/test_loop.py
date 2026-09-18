@@ -38,12 +38,22 @@ def _judgment(action="none", pid=None, hypotheses=None):
     return {
         "hypotheses": hypotheses or [],
         "recommended_actions": [],
-        "next_action": {"action": action, "args": {"pid": pid}, "reason": "test"},
+        "next_action": {"action": action, "args": {"pid": pid, "log_source": None}, "reason": "test"},
     }
 
 
 def _fake_inspect(pid):
     return {"status": "ok", "pid": pid}
+
+
+def _judgment_for(action, reason="test", **args):
+    full_args = {"pid": None, "log_source": None}
+    full_args.update(args)
+    return {
+        "hypotheses": [],
+        "recommended_actions": [],
+        "next_action": {"action": action, "args": full_args, "reason": reason},
+    }
 
 
 def test_loop_stops_on_duplicate_proposal():
@@ -112,10 +122,33 @@ def test_loop_stops_when_risk_requires_approval(monkeypatch):
     assert result.stop_reason == "approval_required"
     assert result.steps[-1]["pending_action"] == {
         "action": "inspect_process",
-        "pid": 7788,
+        "args": {"pid": 7788},
         "reason": "test",
     }
     assert result.observation["tool_results"] == []
+
+
+def test_loop_executes_list_processes_and_read_logs_in_sequence():
+    script = [
+        _judgment_for("list_processes"),
+        _judgment_for("read_logs", log_source="recent"),
+        _judgment_for("none"),
+    ]
+    client = ScriptedClient(script)
+    fake_handlers = {
+        "list_processes": lambda: {"status": "ok", "count": 0, "processes": []},
+        "read_logs": lambda source: {"status": "ok", "source": source, "line_count": 0, "lines": []},
+    }
+
+    with patch.dict(loop.TOOL_HANDLERS, fake_handlers), patch("loop.retrieve", return_value=[]):
+        result = loop.run_loop(OBSERVATION, client=client)
+
+    assert result.stop_reason == "no_action"
+    assert len(result.steps) == 3
+    assert result.observation["tool_results"][0]["action"] == "list_processes"
+    assert result.observation["tool_results"][0]["args"] == {}
+    assert result.observation["tool_results"][1]["action"] == "read_logs"
+    assert result.observation["tool_results"][1]["args"] == {"source": "recent"}
 
 
 def test_loop_injects_retrieved_reference_into_observation():
