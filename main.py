@@ -67,6 +67,11 @@ def _run_loop(live: bool) -> int:
 
     loop_result = run_loop(observation, client=client)
 
+    for step in loop_result.steps:
+        if step.get("retrieved"):
+            paths = ", ".join(d["path"] for d in step["retrieved"])
+            print(f"[huginn] step {step['step']}: retrieved {paths}", file=sys.stderr)
+
     print(
         json.dumps(
             {

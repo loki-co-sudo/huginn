@@ -36,7 +36,11 @@ fields are confirmed facts — do not restate, re-derive, or re-describe
 them, and never change their direction (local vs. peer) or values. If
 present, "tool_results" lists investigations already executed in this
 session (action, args, result) — do not propose an action already
-listed there; use its result to inform your hypotheses instead.
+listed there; use its result to inform your hypotheses instead. If
+present, "reference" contains snippets retrieved from external notes
+that may help ground your hypotheses — it is supporting context, not a
+verified observation, so still separate it from confirmed facts. Cite
+the reference (e.g. its file name) in "reason" when you use it.
 
 Respond with a JSON object with exactly these keys:
 

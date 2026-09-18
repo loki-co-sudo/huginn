@@ -23,3 +23,15 @@ OBSERVE_CONNECTION_LIMIT = int(os.environ.get("HUGINN_OBSERVE_CONNECTION_LIMIT",
 # 5ステップ×余裕を見込んだ既定値にしている。
 LOOP_MAX_STEPS = int(os.environ.get("HUGINN_LOOP_MAX_STEPS", "5"))
 LOOP_TIMEOUT_SEC = float(os.environ.get("HUGINN_LOOP_TIMEOUT_SEC", "600"))
+
+# Phase 6: RAGの検索対象。ひろのTHM学習メモ(read-only)。2026-09-18時点で78ファイル・約2.5MB
+# ---埋め込みモデル/ベクトルDBを新規導入するほどの規模ではないため、キーワード検索で十分と判断した。
+RAG_CORPUS_ROOT = os.path.expanduser(os.environ.get("HUGINN_RAG_CORPUS_ROOT", "~/projects/thm"))
+RAG_CORPUS_GLOB = "**/translations/*.md"
+RAG_TOP_N = int(os.environ.get("HUGINN_RAG_TOP_N", "3"))
+# 1文書からLLMのcontextへ渡すsnippetの最大文字数。
+RAG_SNIPPET_CHARS = 300
+
+# ループ全体のcontext肥大化を防ぐための概算トークン予算(num_ctxの6割。JSON+日本語混在なので
+# 「文字数//3」を1トークンの粗い目安として使う)。超えたら古いtool_results/referenceから間引く。
+LOOP_TOKEN_BUDGET = int(NUM_CTX * 0.6)

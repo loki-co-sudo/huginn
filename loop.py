@@ -1,4 +1,4 @@
-"""Phase 5: Observe→Analyze→Decide→Executeを自動反復するAgent Loop(HUGINN_CONCEPT.md §12)。承認が要るactionは実行せず停止する。"""
+"""Phase 5/6: Observe→Analyze→Decide→Executeを自動反復するAgent Loop(HUGINN_CONCEPT.md §12)。毎ステップTHM学習メモをRAG検索してreferenceに載せる。承認が要るactionは実行せず停止する。"""
 
 import json
 import os
@@ -9,8 +9,20 @@ import config
 from actions import RISK, ActionValidationError, NoAction, inspect_process, validate_next_action
 from analysis import AnalysisValidationError, judge
 from ollama_client import OllamaClient, OllamaClientError
+from retrieve import retrieve
 
 TOOL_HANDLERS = {"inspect_process": inspect_process}
+
+
+def _approx_tokens(observation: dict) -> int:
+    return len(json.dumps(observation, ensure_ascii=False)) // 3
+
+
+def _trim_observation(observation: dict, budget_tokens: int):
+    """context肥大化でOllamaが先頭(system prompt含む)を黙って切り捨てるのを防ぐため、
+    予算を超えたら古いtool_resultsから間引く(§13)。referenceはステップごとに置き換えるため対象外。"""
+    while _approx_tokens(observation) > budget_tokens and observation.get("tool_results"):
+        observation["tool_results"].pop(0)
 
 
 @dataclass
@@ -56,6 +68,12 @@ def run_loop(
         loop_result.final_judgment = judgment
         step_record = {"step": step_num, "judgment": judgment}
 
+        query_text = " ".join(h.get("statement", "") for h in judgment.get("hypotheses", []))
+        retrieved = retrieve(query_text) if query_text.strip() else []
+        observation["reference"] = [{"path": d.path, "snippet": d.snippet} for d in retrieved]
+        if retrieved:
+            step_record["retrieved"] = [{"path": d.path, "score": round(d.score, 2)} for d in retrieved]
+
         try:
             validated = validate_next_action(judgment["next_action"], observation)
         except ActionValidationError as exc:
@@ -82,6 +100,7 @@ def run_loop(
         )
         step_record["executed"] = {"action": validated["action"], "pid": validated["pid"], "result": result}
         loop_result.steps.append(step_record)
+        _trim_observation(observation, config.LOOP_TOKEN_BUDGET)
 
     _log_loop_run(loop_result)
     return loop_result

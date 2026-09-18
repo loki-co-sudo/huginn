@@ -3,7 +3,7 @@
 > **Huginn --- Observe. Think. Act.**\
 > Lokiと共にセキュリティの世界を観測し、考え、行動するローカルAIエージェント。
 
-**Status:** Phase 5 (Agent Loop) complete\
+**Status:** Phase 6 (RAG) complete\
 **Last updated:** 2026-09-18
 
 ------------------------------------------------------------------------
@@ -575,7 +575,7 @@ LLMとプログラム間の通信は可能な限り構造化する。
 -   [x] Tool calling
 -   [x] Scope / permission layer
 -   [x] Agent loop
--   [ ] RAG
+-   [x] RAG
 -   [ ] AI-EDR integration
 
 ------------------------------------------------------------------------
@@ -756,11 +756,35 @@ Loopはまだ無い（人間が`--inspect-pid`等を手で叩く必要がある�
 
 この時点で、承認が要るaction（`inspect_process`以外の将来のツール）が提案された場合にループがどう止まるかは、`test_loop_stops_when_risk_requires_approval`でRISKを一時的に書き換えて検証したのみで、実機で承認待ちのactionが提案されたケースはまだ観測していない（allowlistが`inspect_process`だけのため）。
 
-### 次の最小単位：Phase 6 --- RAG
+### Phase 6 実装結果（2026-09-18）
 
-nmapのドキュメント・MITRE ATT&CK・ひろのTHM学習メモ・過去の分析結果などを検索してcontextへ追加できるようにする。埋め込みモデル(embeddings
-model)やベクトルストア(vector
-store)を新たに導入するか、まずは単純な全文検索(BM25等、追加依存なし)から始めるかは、新規依存関係を増やす判断でもあるため、着手前にひろと方針を検討する。
+着手前にひろと3点確認した。
+
+1.  **検索対象コーパス**：ひろのTHM学習メモ(`~/projects/thm/**/translations/*.md`、read-only)。「情報が充足していそうならそれでOK、良くできそうなら複製配置してもいい」との回答。当初の見積り(`~/projects/thm/*/translations/*.md`)は`translations/`が実際には`Category/Room/translations/`の2階層下にあり誤りだった --- 正しくは**78ファイル・約2.5MB**。まだHuginnプロジェクト内への複製はしていない(単一の情報源を保つため、まずは直接参照)
+2.  **検索方式**：埋め込みモデル/ベクトルDBは導入せず、キーワード検索(IDF加重)。Ollamaには`qwen3.5:4b`と`rei-sec`しか入っておらず、埋め込みモデルの新規pull(`nomic-embed-text`等、数百MB)は今のマシン構成(4Bモデルを載せた状態で16GB
+    RAM)には荷が重いと判断
+3.  **ループへの組み込み位置**：`judge()`の**後**に、その回の`hypotheses[].statement`から抽出した語で検索し、**次ステップ**のobservationへ`reference`として注入する
+
+実装：
+
+-   `retrieve.py` --- 日本語は分かち書きされていないためtokenizationはせず、英数字3文字以上の連続を部分文字列一致でスコアリングする(ポート番号・技術用語はローマ字/数字でそのまま出現することが多いため)。単純な出現回数だけだと`ssh`のような大半のファイルに出る語が支配的になり判別に使えないため、IDF(逆文書頻度)加重を追加し、全ファイルの30%を超えて出現する語は重み0にして無視する
+-   `config.py` --- `RAG_CORPUS_ROOT`/`RAG_CORPUS_GLOB`/`RAG_TOP_N`(既定3)/`RAG_SNIPPET_CHARS`(既定300)、および`LOOP_TOKEN_BUDGET`(`NUM_CTX`の6割)
+-   `loop.py` --- 毎ステップ`retrieve()`を呼び、結果を`observation["reference"]`に**置き換え**(蓄積はしない。古い参照が残り続けるとcontextが肥大化するため)。`tool_results`は逆に蓄積されるため、`_trim_observation()`で概算トークン数(`len(json.dumps(...))//3`)が予算を超えたら古い方から間引く --- Ollamaがcontext超過時に先頭(system
+    prompt)を黙って切り捨てる事故を防ぐための安全弁(§13)
+-   `prompts.py` --- `JUDGMENT_SYSTEM_PROMPT`に`reference`の説明を追加。「参考情報であり確認済みの事実ではない」「使うなら`reason`に出典を書け」と明示
+-   `tests/test_retrieve.py` --- キーワード抽出、IDFにより識別力の低い語(`ssh`)より高い語(`4444`/`metasploit`)を含む文書が上位に来ること、キーワードが無い/読めないファイルでクラッシュしないことを確認
+-   `tests/test_loop.py` --- `reference`が検索結果で置き換わること、hypothesesが無いステップでは検索自体を呼ばないこと、`LOOP_TOKEN_BUDGET`を極端に絞ると古い`tool_results`が間引かれることを確認
+
+実機での動作確認（fixture、`--loop`）：1ステップ目で`python3(pid=7788)→203.0.113.5:4444`のhypothesisに対し、`MetasploitExploitation`/`MetasploitMeterpreter`/`NmapTheBasics`のtranslationsが検索でヒットし(スコア上位2つがMetasploit関連)、`hypotheses[1].reason`が「参考文書
+[1]に記載される傾向に該当する」と**実際に参照を引用した**。2ステップ目でも同様に検索が効き、「参考資料（metasploitmeterpreter.md）によると」という形で明示的に出典を書いた上で、「Metasploit
+Meterpreterセットアップを含んでいる可能性が高い」という新しいhypothesisを追加した --- Phase 2/3で見えていた「知らない攻撃手法名を根拠なく捏造する」ケースとは違い、**今回は実在する資料に基づいた推測**になっている(ただし推測の妥当性そのものは別問題で、too-eagerに結びつけている面もある)。
+
+ループは2ステップで`rejected`により停止したが、Phase
+5で見た「同じpidを重複提案」とは**別の失敗モード**だった：モデルが`next_action.reason`に「実際には'none'とします」と書きながら、`next_action.action`は`"inspect_process"`のまま`args.pid`を`null`にするという、自由記述とJSONフィールドが矛盾した出力をした。Controllerの型チェック(`pid`が`int`であることの検証)がこれを`ActionValidationError`として拒否し、実行はされなかった。schemaのenumだけでは防げない種類の不整合を、Controller側の再検証が拾った実例（§4.2の設計が想定通り機能した2つ目の証拠）。
+
+### 次の最小単位：Phase 7 --- AI-EDR Integration
+
+§12はここを「既存の`Loki-Hearing/ai-edr/agent_controller`との統合可能性を検討する」と明記しており、実装ではなく**判断のフェーズ**。既存コードへ大規模変更を加える前に、統合方法そのものをひろと検討する必要がある。
 
 ------------------------------------------------------------------------
 
@@ -779,8 +803,8 @@ store)を新たに導入するか、まずは単純な全文検索(BM25等、追
 9.  小さな実装単位でテストし、動作確認後に次へ進む。
 10. 既存AI-EDRとの統合は将来フェーズとし、現段階で既存コードへ大規模変更を加えない。
 
-**現在の推奨作業：Phase 1〜5は完了。次はPhase 6 --- RAG（埋め込みモデル/ベクトルストア
-vs. 単純な全文検索、という新規依存関係の判断）から着手する。ここはひろとの方針確認が必要。**
+**現在の推奨作業：Phase 1〜6は完了。次はPhase 7 --- AI-EDR
+Integration。ただしこれは実装フェーズではなく、既存の`Loki-Hearing/ai-edr/agent_controller`との統合方法をひろと検討する判断フェーズ（§12）。**
 
 ------------------------------------------------------------------------
 

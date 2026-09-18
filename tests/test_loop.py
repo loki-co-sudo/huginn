@@ -3,6 +3,7 @@ from unittest.mock import patch
 import actions
 import loop
 from ollama_client import ChatResult
+from retrieve import RetrievedDoc
 
 OBSERVATION = {
     "source": "ss -tunapH",
@@ -33,9 +34,9 @@ class ScriptedClient:
         )
 
 
-def _judgment(action="none", pid=None):
+def _judgment(action="none", pid=None, hypotheses=None):
     return {
-        "hypotheses": [],
+        "hypotheses": hypotheses or [],
         "recommended_actions": [],
         "next_action": {"action": action, "args": {"pid": pid}, "reason": "test"},
     }
@@ -115,3 +116,55 @@ def test_loop_stops_when_risk_requires_approval(monkeypatch):
         "reason": "test",
     }
     assert result.observation["tool_results"] == []
+
+
+def test_loop_injects_retrieved_reference_into_observation():
+    judgment = _judgment(
+        action="none",
+        hypotheses=[{"statement": "Metasploit 4444", "confidence": "medium", "reason": "test"}],
+    )
+    client = ScriptedClient([judgment])
+    fake_docs = [RetrievedDoc(path="RoomA/translations/meterpreter.md", score=1.5, snippet="4444を使う")]
+
+    with patch("loop.retrieve", return_value=fake_docs) as mock_retrieve:
+        result = loop.run_loop(OBSERVATION, client=client)
+
+    mock_retrieve.assert_called_once()
+    assert "4444" in mock_retrieve.call_args.args[0] or "Metasploit" in mock_retrieve.call_args.args[0]
+    assert result.observation["reference"] == [
+        {"path": "RoomA/translations/meterpreter.md", "snippet": "4444を使う"}
+    ]
+    assert result.steps[0]["retrieved"] == [{"path": "RoomA/translations/meterpreter.md", "score": 1.5}]
+
+
+def test_loop_skips_retrieval_when_no_hypotheses():
+    client = ScriptedClient([_judgment(action="none")])
+
+    with patch("loop.retrieve") as mock_retrieve:
+        result = loop.run_loop(OBSERVATION, client=client)
+
+    mock_retrieve.assert_not_called()
+    assert result.observation["reference"] == []
+
+
+def test_loop_trims_oldest_tool_results_when_over_budget():
+    script = [
+        _judgment("inspect_process", 7788),
+        _judgment("inspect_process", 612),
+        _judgment("none"),
+    ]
+    client = ScriptedClient(script)
+
+    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}), patch(
+        "loop.retrieve", return_value=[]
+    ):
+        result = loop.run_loop(OBSERVATION, client=client, max_steps=3, timeout_sec=600)
+
+    # budgetを極端に絞ったループも別途確認: tool_resultsは1件以下に間引かれるはず
+    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}), patch(
+        "loop.retrieve", return_value=[]
+    ), patch("config.LOOP_TOKEN_BUDGET", 1):
+        trimmed = loop.run_loop(OBSERVATION, client=ScriptedClient(script))
+
+    assert len(result.observation["tool_results"]) == 2
+    assert len(trimmed.observation["tool_results"]) <= 1
