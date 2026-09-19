@@ -82,6 +82,8 @@ def _run_loop(live: bool) -> int:
                 "stop_reason": loop_result.stop_reason,
                 "steps": loop_result.steps,
                 "final_judgment": loop_result.final_judgment,
+                "evidence": loop_result.evidence,
+                "unanalyzed_evidence_ids": loop_result.unanalyzed_evidence_ids,
             },
             ensure_ascii=False,
             indent=2,
@@ -89,6 +91,8 @@ def _run_loop(live: bool) -> int:
     )
 
     print(f"[huginn] loop stopped: {loop_result.stop_reason} ({len(loop_result.steps)} step(s))", file=sys.stderr)
+    if loop_result.unanalyzed_evidence_ids:
+        print(f"[huginn] 未分析の証拠: {', '.join(loop_result.unanalyzed_evidence_ids)}", file=sys.stderr)
     if loop_result.stop_reason == "approval_required":
         pending = loop_result.steps[-1]["pending_action"]
         print(f"[huginn] approval required for: {pending}", file=sys.stderr)

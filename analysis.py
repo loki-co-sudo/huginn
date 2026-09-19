@@ -1,6 +1,7 @@
 """Phase 2/3: 観測をHuginnに分析させ、schemaでvalidationする。"""
 
 import json
+from copy import deepcopy
 
 import jsonschema
 
@@ -35,6 +36,7 @@ def judge(observation: dict, client: OllamaClient = None) -> dict:
     """Python側で確定済みのobservationを渡し、hypotheses/recommended_actionsだけをモデルに出させる(Phase 3)。"""
     client = client or OllamaClient()
 
+    observation = deepcopy(observation)
     text = json.dumps(observation, ensure_ascii=False)
     result = client.chat(JUDGMENT_SYSTEM_PROMPT, text, format=JUDGMENT_SCHEMA)
 

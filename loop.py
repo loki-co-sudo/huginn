@@ -48,6 +48,8 @@ class LoopResult:
     steps: list = field(default_factory=list)
     stop_reason: str = "max_steps"
     final_judgment: dict = None
+    evidence: dict = field(default_factory=dict)
+    unanalyzed_evidence_ids: list = field(default_factory=list)
 
 
 def run_loop(
@@ -67,6 +69,17 @@ def run_loop(
     validation_observation = deepcopy(observation)
 
     loop_result = LoopResult(observation=observation)
+    # IDs are local to this run. Preserve full evidence outside trimmed context.
+    loop_result.evidence["initial"] = {
+        key: deepcopy(value) for key, value in observation.items()
+        if key not in {"tool_results", "reference"}
+    }
+    context_ids = []
+    for index, entry in enumerate(observation["tool_results"], 1):
+        evidence_id = f"input-tool-{index}"
+        context_ids.append(evidence_id)
+        loop_result.evidence[evidence_id] = deepcopy(entry)
+    evaluated_ids = set()
     start = time.monotonic()
 
     for step_num in range(1, max_steps + 1):
@@ -85,6 +98,9 @@ def run_loop(
             loop_result.stop_reason = "error"
             break
 
+        # Record successful model inputs, not a claim of semantic correctness.
+        judgment["evaluated_evidence_ids"] = ["initial", *context_ids]
+        evaluated_ids.update(judgment["evaluated_evidence_ids"])
         loop_result.final_judgment = judgment
         step_record = {"step": step_num, "judgment": judgment}
 
@@ -120,6 +136,10 @@ def run_loop(
         observation["tool_results"].append(
             {"step": step_num, "action": validated["action"], "args": validated["args"], "result": result}
         )
+        evidence_id = f"tool-{step_num}"
+        context_ids.append(evidence_id)
+        loop_result.evidence[evidence_id] = deepcopy(observation["tool_results"][-1])
+        step_record["evidence_id"] = evidence_id
         validation_observation["tool_results"].append(
             deepcopy(observation["tool_results"][-1])
         )
@@ -130,7 +150,13 @@ def run_loop(
         }
         loop_result.steps.append(step_record)
         _trim_observation(observation, config.LOOP_TOKEN_BUDGET)
+        retained = len(observation["tool_results"])
+        context_ids = context_ids[-retained:] if retained else []
 
+    loop_result.unanalyzed_evidence_ids = [
+        evidence_id for evidence_id in loop_result.evidence
+        if evidence_id not in evaluated_ids
+    ]
     _log_loop_run(loop_result)
     return loop_result
 

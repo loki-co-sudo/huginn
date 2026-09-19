@@ -303,3 +303,83 @@ def test_loop_inspects_listed_process_after_context_trim(monkeypatch, tmp_path):
         result = loop.run_loop(OBSERVATION, client=ScriptedClient(script))
     assert result.stop_reason == "no_action"
     assert calls == [(999, "123")]
+
+
+def test_last_tool_result_is_explicitly_unanalyzed(monkeypatch, tmp_path):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}):
+        result = loop.run_loop(OBSERVATION, client=ScriptedClient([
+            _judgment("inspect_process", 7788)
+        ]), max_steps=1)
+    assert result.final_judgment["evaluated_evidence_ids"] == ["initial"]
+    assert result.unanalyzed_evidence_ids == ["tool-1"]
+    assert result.evidence["tool-1"]["result"] == {"status": "ok", "pid": 7788}
+
+
+def test_trimmed_evidence_is_not_marked_as_evaluated(monkeypatch, tmp_path):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    monkeypatch.setattr("config.LOOP_TOKEN_BUDGET", 1)
+    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}):
+        result = loop.run_loop(OBSERVATION, client=ScriptedClient([
+            _judgment("inspect_process", 7788), _judgment("none")
+        ]))
+    assert result.final_judgment["evaluated_evidence_ids"] == ["initial"]
+    assert result.unanalyzed_evidence_ids == ["tool-1"]
+    assert "tool-1" in result.evidence
+
+
+def test_successful_next_judgment_covers_tool_result(monkeypatch, tmp_path):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}):
+        result = loop.run_loop(OBSERVATION, client=ScriptedClient([
+            _judgment("inspect_process", 7788), _judgment("none")
+        ]))
+    assert result.final_judgment["evaluated_evidence_ids"] == ["initial", "tool-1"]
+    assert result.steps[0]["judgment"]["evaluated_evidence_ids"] == ["initial"]
+    assert result.unanalyzed_evidence_ids == []
+
+
+def test_model_failure_keeps_pending_evidence(monkeypatch, tmp_path):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    client = ScriptedClient([_judgment("inspect_process", 7788)])
+    original_chat = client.chat
+
+    def chat(*args, **kwargs):
+        if client.calls:
+            raise loop.OllamaClientError("offline")
+        return original_chat(*args, **kwargs)
+
+    client.chat = chat
+    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}):
+        result = loop.run_loop(OBSERVATION, client=client)
+    assert result.stop_reason == "error"
+    assert result.unanalyzed_evidence_ids == ["tool-1"]
+    assert result.final_judgment["evaluated_evidence_ids"] == ["initial"]
+
+
+def test_no_judgment_leaves_initial_and_supplied_results_pending(monkeypatch, tmp_path):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    observation = {**OBSERVATION, "tool_results": [{"result": {"status": "error"}}]}
+    result = loop.run_loop(observation, client=ScriptedClient([]), max_steps=0)
+    assert result.final_judgment is None
+    assert result.unanalyzed_evidence_ids == ["initial", "input-tool-1"]
+    assert result.evidence["input-tool-1"] == observation["tool_results"][0]
+
+
+def test_cli_outputs_pending_evidence_and_warning(monkeypatch, tmp_path, capsys):
+    import json
+    import main
+
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}):
+        result = loop.run_loop(OBSERVATION, client=ScriptedClient([
+            _judgment("inspect_process", 7788)
+        ]), max_steps=1)
+    monkeypatch.setattr(main, "_load_observation", lambda live: OBSERVATION)
+    monkeypatch.setattr(main, "run_loop", lambda *args, **kwargs: result)
+    assert main._run_loop(False) == 0
+    captured = capsys.readouterr()
+    output = json.loads(captured.out)
+    assert output["unanalyzed_evidence_ids"] == ["tool-1"]
+    assert output["evidence"]["tool-1"]["result"]["pid"] == 7788
+    assert "未分析の証拠: tool-1" in captured.err

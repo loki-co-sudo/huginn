@@ -106,3 +106,10 @@ def test_judge_missing_next_action_raises():
 
     with pytest.raises(AnalysisValidationError):
         judge({"connections": []}, client=client)
+
+
+def test_judge_keeps_snapshot_after_caller_mutation():
+    observation = {"connections": [{"pid": 7788}]}
+    result = judge(observation, client=FakeClient(VALID_JUDGMENT_RESPONSE))
+    observation["connections"][0]["pid"] = 999
+    assert result["observation"]["connections"] == [{"pid": 7788}]
