@@ -1,0 +1,49 @@
+# Huginn
+
+ローカル環境の観測とOllamaによる構造化分析を行うPython CLI。セキュリティ調査の経験を蓄積するアシスタントを目指して開発中です。永続記憶・訂正からの学習・外部ツール連携は未実装です。
+
+## セットアップ
+
+Linux環境で、リポジトリ直下から実行します。
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+分析にはOllamaと設定したモデルが必要です。既定値は`http://localhost:11434`、`qwen3.5:4b`です。`HUGINN_OLLAMA_URL`と`HUGINN_MODEL`で変更できます。
+
+## 実行
+
+```bash
+# 保存済みサンプル接続を分析（Ollamaが必要）
+.venv/bin/python main.py
+
+# 実機の接続を取得して分析
+.venv/bin/python main.py --live
+
+# 実機の読み取り専用ツールを使いながら追加調査
+.venv/bin/python main.py --live --loop
+
+# LLMを介さずサービス状態を取得
+.venv/bin/python main.py --list-services
+```
+
+`--loop`は許可されたローカル読み取り操作を自動実行します。`--live`を省略した場合も追加ツールは実機を参照するため、fixtureだけの完全なオフライン試験ではありません。全オプションは`--help`で確認できます。
+
+ループの文脈削減後も、検証用履歴を別に保持して同じ操作を拒否し、取得済みサービスを検証できます。各判断に付随する観測はその時点のスナップショットです。ただしステップ上限直前の追加結果が最終判断に反映されない場合があります。PID再利用の検証は未実装です。
+
+JSONを標準出力、進捗を標準エラーに出力します。既定の`logs/`にはモデル要求・応答やツール結果が保存されます。現状は秘密情報の自動マスクと保存期間管理が未実装のため、ログの共有前に内容を確認してください。保存先は`HUGINN_LOG_DIR`で変更できます。
+
+## 検証と設計
+
+```bash
+.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/python -m pytest -q
+```
+
+テストには実機の`/proc`、systemd、journalへのアクセスを含むものがあります。モデルの応答はテスト用の代替を使用し、実モデルの品質を保証するものではありません。
+
+- [コンセプト](HUGINN_CONCEPT.md)
+- [ロードマップと実装記録](ROADMAP.md)
+- [具体実装方針](IMPLEMENTATION_PLAN.md)

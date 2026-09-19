@@ -1,8 +1,9 @@
-"""Phase 5/6: Observe→Analyze→Decide→Executeを自動反復するAgent Loop(HUGINN_CONCEPT.md §12)。毎ステップTHM学習メモをRAG検索してreferenceに載せる。承認が要るactionは実行せず停止する。"""
+"""Run bounded local investigations with validation history separate from model context."""
 
 import json
 import os
 import time
+from copy import deepcopy
 from dataclasses import dataclass, field
 
 import config
@@ -59,8 +60,11 @@ def run_loop(
     max_steps = config.LOOP_MAX_STEPS if max_steps is None else max_steps
     timeout_sec = config.LOOP_TIMEOUT_SEC if timeout_sec is None else timeout_sec
 
-    observation = dict(observation)
+    observation = deepcopy(observation)
     observation.setdefault("tool_results", [])
+
+    # Validation history is independent of the model context budget.
+    validation_observation = deepcopy(observation)
 
     loop_result = LoopResult(observation=observation)
     start = time.monotonic()
@@ -71,7 +75,7 @@ def run_loop(
             break
 
         try:
-            judgment = judge(observation, client=client)
+            judgment = judge(deepcopy(observation), client=client)
         except OllamaClientError as exc:
             loop_result.steps.append({"step": step_num, "error": f"ollama_error: {exc}"})
             loop_result.stop_reason = "error"
@@ -93,7 +97,7 @@ def run_loop(
             step_record["retrieved"] = [{"path": d.path, "score": round(d.score, 2)} for d in retrieved]
 
         try:
-            validated = validate_next_action(judgment["next_action"], observation)
+            validated = validate_next_action(judgment["next_action"], validation_observation)
         except ActionValidationError as exc:
             step_record["validation_error"] = str(exc)
             loop_result.steps.append(step_record)
@@ -115,6 +119,9 @@ def run_loop(
         result = handler(**validated["args"])
         observation["tool_results"].append(
             {"step": step_num, "action": validated["action"], "args": validated["args"], "result": result}
+        )
+        validation_observation["tool_results"].append(
+            deepcopy(observation["tool_results"][-1])
         )
         step_record["executed"] = {
             "action": validated["action"],

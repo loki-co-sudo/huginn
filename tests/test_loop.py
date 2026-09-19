@@ -239,3 +239,47 @@ def test_loop_trims_oldest_tool_results_when_over_budget():
 
     assert len(result.observation["tool_results"]) == 2
     assert len(trimmed.observation["tool_results"]) <= 1
+
+
+def test_loop_rejects_duplicate_after_context_trim(monkeypatch, tmp_path):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    monkeypatch.setattr("config.LOOP_TOKEN_BUDGET", 1)
+    client = ScriptedClient([_judgment("inspect_process", 7788)] * 2)
+    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}), patch(
+        "loop.retrieve", return_value=[]
+    ):
+        result = loop.run_loop(OBSERVATION, client=client)
+    assert result.stop_reason == "rejected"
+    assert sum("executed" in step for step in result.steps) == 1
+    assert result.observation["tool_results"] == []
+
+
+def test_loop_preserves_service_target_after_context_trim(monkeypatch, tmp_path):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    monkeypatch.setattr("config.LOOP_TOKEN_BUDGET", 1)
+    client = ScriptedClient([
+        _judgment_for("list_services"),
+        _judgment_for("inspect_service", service_name="example.service"),
+        _judgment_for("none"),
+    ])
+    handlers = {
+        "list_services": lambda: {"status": "ok", "notable": [{"unit": "example.service"}]},
+        "inspect_service": lambda service_name: {"status": "ok"},
+    }
+    with patch.dict(loop.TOOL_HANDLERS, handlers), patch("loop.retrieve", return_value=[]):
+        result = loop.run_loop(OBSERVATION, client=client)
+    assert result.stop_reason == "no_action"
+    assert result.steps[1]["executed"]["action"] == "inspect_service"
+
+
+def test_loop_does_not_mutate_input_or_previous_judgments(monkeypatch, tmp_path):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    observation = {"connections": [{"pid": 7788}], "tool_results": []}
+    client = ScriptedClient([_judgment("inspect_process", 7788), _judgment("none")])
+    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}), patch(
+        "loop.retrieve", return_value=[]
+    ):
+        result = loop.run_loop(observation, client=client)
+    assert observation == {"connections": [{"pid": 7788}], "tool_results": []}
+    assert result.steps[0]["judgment"]["observation"]["tool_results"] == []
+    assert len(result.steps[1]["judgment"]["observation"]["tool_results"]) == 1
