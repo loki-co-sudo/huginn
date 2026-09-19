@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 import config
+from process_identity import read_boot_id, read_start_time
 
 _ADDR_PORT_BRACKETED = re.compile(r"^\[([^\]]+)\](?:%[\w.\-]+)?:(\S+)$")
 _PROCESS_ENTRY = re.compile(r'\("([^"]+)",pid=(\d+)')
@@ -86,14 +87,24 @@ def collect_connections() -> list[Connection]:
     return parse_ss_output(result.stdout)
 
 
-def build_observation(connections: list[Connection]) -> dict:
+def build_observation(connections: list[Connection], *, live: bool = False) -> dict:
     """state filterと件数上限を適用し、LLMへ渡すObservationを組み立てる。"""
     filtered = [c for c in connections if c.state in config.OBSERVE_STATE_FILTER]
     included = filtered[: config.OBSERVE_CONNECTION_LIMIT]
+    boot_id = read_boot_id() if live else None
+    observed_connections = []
+    for connection in included:
+        item = asdict(connection)
+        # A saved ss fixture is useful for analysis but must never authorize a
+        # current /proc read.  Only a live collection gets a process identity.
+        if live and connection.pid is not None:
+            item["start_time"] = read_start_time(connection.pid)
+        observed_connections.append(item)
     return {
         "source": "ss -tunapH",
+        "capture": {"kind": "live_local" if live else "fixture", "boot_id": boot_id},
         "collected_at": datetime.now(timezone.utc).isoformat(),
         "connection_count_total": len(connections),
         "connection_count_included": len(included),
-        "connections": [asdict(c) for c in included],
+        "connections": observed_connections,
     }

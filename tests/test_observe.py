@@ -68,6 +68,21 @@ def test_build_observation_filters_state_and_limits_count():
     assert states <= {"ESTAB", "LISTEN"}
     assert "TIME-WAIT" not in states
     assert observation["connection_count_included"] == len(observation["connections"])
+    assert observation["capture"]["kind"] == "fixture"
+    assert observation["capture"]["boot_id"] is None
+    assert "start_time" not in observation["connections"][0]
+
+
+def test_live_observation_attaches_pid_start_time_and_boot_id(monkeypatch):
+    connections = parse_ss_output(_read_fixture())
+    monkeypatch.setattr("observe.read_boot_id", lambda: "test-boot")
+    monkeypatch.setattr("observe.read_start_time", lambda pid: {612: "6120", 7788: "77880"}.get(pid))
+
+    observation = build_observation(connections, live=True)
+
+    assert observation["capture"] == {"kind": "live_local", "boot_id": "test-boot"}
+    assert observation["connections"][0]["start_time"] == "6120"
+    assert observation["connections"][3]["start_time"] == "77880"
 
 
 def test_collect_connections_invokes_ss_without_shell():

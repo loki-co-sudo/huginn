@@ -16,15 +16,26 @@ from actions import (
     read_logs,
     validate_next_action,
 )
+from process_identity import read_start_time as real_read_start_time
 
 OBSERVATION = {
     "source": "ss -tunapH",
+    "capture": {"kind": "live_local", "boot_id": "test-boot"},
     "connections": [
-        {"pid": 612, "process_name": "sshd"},
-        {"pid": 7788, "process_name": "python3"},
+        {"pid": 612, "process_name": "sshd", "start_time": "6120"},
+        {"pid": 7788, "process_name": "python3", "start_time": "77880"},
         {"pid": None, "process_name": None},
     ],
 }
+
+
+@pytest.fixture(autouse=True)
+def verified_test_identities(monkeypatch):
+    monkeypatch.setattr("actions.read_boot_id", lambda: "test-boot")
+    monkeypatch.setattr(
+        "actions.read_start_time",
+        lambda pid: {612: "6120", 7788: "77880"}.get(pid, real_read_start_time(pid)),
+    )
 
 
 def test_validate_next_action_none_returns_no_action():
@@ -41,7 +52,7 @@ def test_validate_next_action_known_pid_is_accepted():
     result = validate_next_action(next_action, OBSERVATION)
     assert result == {
         "action": "inspect_process",
-        "args": {"pid": 7788},
+        "args": {"pid": 7788, "expected_start_time": "77880", "expected_boot_id": "test-boot"},
         "reason": "不審な外部接続のプロセスを確認したい",
     }
 
@@ -303,6 +314,20 @@ def test_inspect_service_extracts_relevant_properties_without_shell(tmp_path, mo
     assert result["properties"]["SubState"] == "auto-restart"
     assert result["properties"]["NRestarts"] == "174786"
     assert "SomeIrrelevantProperty" not in result["properties"]
+
+
+def test_inspect_service_records_a_stable_main_process_identity(tmp_path, monkeypatch):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    monkeypatch.setattr("actions.read_boot_id", lambda: "test-boot")
+    monkeypatch.setattr("actions.read_start_time", lambda pid: "123" if pid == 42 else None)
+    initial = MagicMock(returncode=0, stdout="LoadState=loaded\nMainPID=42\n", stderr="")
+    confirmed = MagicMock(returncode=0, stdout="MainPID=42\n", stderr="")
+
+    with patch("actions.subprocess.run", side_effect=[initial, confirmed]) as mock_run:
+        result = inspect_service("example.service")
+
+    assert result["main_process"] == {"pid": 42, "start_time": "123", "boot_id": "test-boot"}
+    assert mock_run.call_args_list[1].args[0][-1] == "--property=MainPID"
 
 
 def test_inspect_process_sudo_invokes_sudo_exactly_once(tmp_path, monkeypatch):

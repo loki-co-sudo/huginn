@@ -29,7 +29,7 @@ def _load_observation(live: bool) -> dict:
     else:
         with open(FIXTURE_PATH, encoding="utf-8") as f:
             connections = parse_ss_output(f.read())
-    return build_observation(connections)
+    return build_observation(connections, live=live)
 
 
 def _run_analysis(live: bool) -> int:

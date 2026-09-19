@@ -1,5 +1,7 @@
 from unittest.mock import patch
 
+import pytest
+
 import actions
 import loop
 from ollama_client import ChatResult
@@ -7,8 +9,15 @@ from retrieve import RetrievedDoc
 
 OBSERVATION = {
     "source": "ss -tunapH",
-    "connections": [{"pid": 7788}, {"pid": 612}],
+    "capture": {"kind": "live_local", "boot_id": "test-boot"},
+    "connections": [{"pid": 7788, "start_time": "77880"}, {"pid": 612, "start_time": "6120"}],
 }
+
+
+@pytest.fixture(autouse=True)
+def verified_test_identities(monkeypatch):
+    monkeypatch.setattr("actions.read_boot_id", lambda: "test-boot")
+    monkeypatch.setattr("actions.read_start_time", lambda pid: {612: "6120", 7788: "77880", 999: "123"}.get(pid))
 
 
 class ScriptedClient:
@@ -46,7 +55,7 @@ def _judgment(action="none", pid=None, hypotheses=None):
     }
 
 
-def _fake_inspect(pid):
+def _fake_inspect(pid, **_ignored):
     return {"status": "ok", "pid": pid}
 
 
@@ -72,7 +81,7 @@ def test_loop_stops_on_duplicate_proposal():
     assert "executed" in result.steps[0]
     assert "validation_error" in result.steps[1]
     assert result.observation["tool_results"] == [
-        {"step": 1, "action": "inspect_process", "args": {"pid": 7788}, "result": {"status": "ok", "pid": 7788}}
+        {"step": 1, "action": "inspect_process", "args": {"pid": 7788, "expected_start_time": "77880", "expected_boot_id": "test-boot"}, "result": {"status": "ok", "pid": 7788}}
     ]
 
 
@@ -126,7 +135,7 @@ def test_loop_stops_when_risk_requires_approval(monkeypatch):
     assert result.stop_reason == "approval_required"
     assert result.steps[-1]["pending_action"] == {
         "action": "inspect_process",
-        "args": {"pid": 7788},
+        "args": {"pid": 7788, "expected_start_time": "77880", "expected_boot_id": "test-boot"},
         "reason": "test",
     }
     assert result.observation["tool_results"] == []
@@ -274,13 +283,13 @@ def test_loop_preserves_service_target_after_context_trim(monkeypatch, tmp_path)
 
 def test_loop_does_not_mutate_input_or_previous_judgments(monkeypatch, tmp_path):
     monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
-    observation = {"connections": [{"pid": 7788}], "tool_results": []}
+    observation = {"capture": {"kind": "live_local", "boot_id": "test-boot"}, "connections": [{"pid": 7788, "start_time": "77880"}], "tool_results": []}
     client = ScriptedClient([_judgment("inspect_process", 7788), _judgment("none")])
     with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}), patch(
         "loop.retrieve", return_value=[]
     ):
         result = loop.run_loop(observation, client=client)
-    assert observation == {"connections": [{"pid": 7788}], "tool_results": []}
+    assert observation == {"capture": {"kind": "live_local", "boot_id": "test-boot"}, "connections": [{"pid": 7788, "start_time": "77880"}], "tool_results": []}
     assert result.steps[0]["judgment"]["observation"]["tool_results"] == []
     assert len(result.steps[1]["judgment"]["observation"]["tool_results"]) == 1
 
@@ -291,18 +300,18 @@ def test_loop_inspects_listed_process_after_context_trim(monkeypatch, tmp_path):
     script = [_judgment_for("list_processes"), _judgment("inspect_process", 999), _judgment("none")]
     calls = []
 
-    def inspect(pid, expected_start_time):
-        calls.append((pid, expected_start_time))
+    def inspect(pid, expected_start_time, expected_boot_id):
+        calls.append((pid, expected_start_time, expected_boot_id))
         return {"status": "ok", "pid": pid}
 
     handlers = {
-        "list_processes": lambda: {"status": "ok", "processes": [{"pid": 999, "start_time": "123"}]},
+        "list_processes": lambda: {"status": "ok", "boot_id": "test-boot", "processes": [{"pid": 999, "start_time": "123"}]},
         "inspect_process": inspect,
     }
-    with patch.dict(loop.TOOL_HANDLERS, handlers), patch("actions.read_start_time", return_value="123"):
+    with patch.dict(loop.TOOL_HANDLERS, handlers):
         result = loop.run_loop(OBSERVATION, client=ScriptedClient(script))
     assert result.stop_reason == "no_action"
-    assert calls == [(999, "123")]
+    assert calls == [(999, "123", "test-boot")]
 
 
 def test_last_tool_result_is_explicitly_unanalyzed(monkeypatch, tmp_path):

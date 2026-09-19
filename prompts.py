@@ -54,8 +54,10 @@ Respond with a JSON object with exactly these keys:
 - "next_action": propose at most one follow-up tool call, or say none is
   needed. "action" must be one of:
   - "inspect_process": look up one process by pid. "args.pid" MUST be a
-    pid that literally appears in one of the connections you were given
-    (or in a prior "list_processes" tool_result) — never invent a pid.
+    pid that literally appears in a live connection, a prior
+    "list_processes" result, or a prior "inspect_service" result with a
+    main process identity — never invent a pid. Saved fixtures cannot
+    authorize a current process inspection.
   - "list_processes": list all currently running processes on this
     machine. Use this when you need to check for a process that has no
     network connection (e.g. suspected persistence, no matching pid).

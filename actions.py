@@ -8,7 +8,7 @@ import sys
 import time
 
 import config
-from process_identity import read_start_time
+from process_identity import build_target_ledger, read_boot_id, read_start_time
 from schema import ALLOWED_ACTION_NAMES, ALLOWED_LOG_SOURCES
 
 _PROC_READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_proc_reader.py")
@@ -49,7 +49,8 @@ class NoAction:
 
 def _already_executed(observation: dict, action: str, args: dict) -> bool:
     return any(
-        r.get("action") == action and {k: v for k, v in (r.get("args") or {}).items() if k != "expected_start_time"} == args
+        r.get("action") == action
+        and {k: v for k, v in (r.get("args") or {}).items() if k not in {"expected_start_time", "expected_boot_id"}} == args
         for r in observation.get("tool_results", [])
     )
 
@@ -75,29 +76,22 @@ def validate_next_action(next_action: dict, observation: dict):
         if type(pid) is not int or pid <= 0:
             raise ActionValidationError(f"inspect_process requires an integer pid, got {pid!r}")
 
-        known_pids = {c.get("pid") for c in observation.get("connections", [])}
-        listed_start_time = None
-        for record in observation.get("tool_results", []):
-            result = record.get("result") or {}
-            if record.get("action") != "list_processes" or result.get("status") != "ok":
-                continue
-            for process in result.get("processes", []):
-                if process.get("pid") == pid:
-                    value = process.get("start_time")
-                    if isinstance(value, str) and value.isdigit():
-                        listed_start_time = value
-        if pid not in known_pids and listed_start_time is None:
+        ledger = build_target_ledger(observation)
+        target = ledger.get(pid)
+        if target is None:
             raise ActionValidationError(
-                f"pid {pid} does not appear in the given observation; refusing to inspect an unverified pid"
+                f"pid {pid} has no verified local identity in the target ledger; refusing to inspect it"
             )
+        if target["conflicted"]:
+            raise ActionValidationError(f"pid {pid} has conflicting identities in the target ledger")
+        if read_boot_id() != target["boot_id"] or read_start_time(pid) != target["start_time"]:
+            raise ActionValidationError(f"pid {pid} disappeared or changed since its observation")
 
         args = {"pid": pid}
         if _already_executed(observation, action, args):
             raise ActionValidationError(f"inspect_process(pid={pid}) was already executed in this loop")
-        if listed_start_time is not None:
-            if read_start_time(pid) != listed_start_time:
-                raise ActionValidationError(f"pid {pid} disappeared or changed since process listing")
-            args["expected_start_time"] = listed_start_time
+        args["expected_start_time"] = target["start_time"]
+        args["expected_boot_id"] = target["boot_id"]
         return {"action": action, "args": args, "reason": reason}
 
     if action == "list_processes":
@@ -146,9 +140,11 @@ def validate_next_action(next_action: dict, observation: dict):
     raise ActionValidationError(f"no handler registered for allowlisted action '{action}'")
 
 
-def inspect_process(pid: int, expected_start_time: str = None) -> dict:
+def inspect_process(pid: int, expected_start_time: str = None, expected_boot_id: str = None) -> dict:
     """/procを直接読む読み取り専用の調査。sudoは使わず、権限不足は事実として返す(§13)。"""
-    if expected_start_time is not None and read_start_time(pid) != expected_start_time:
+    if expected_start_time is not None and (
+        read_boot_id() != expected_boot_id or read_start_time(pid) != expected_start_time
+    ):
         result = {"status": "target_changed", "pid": pid}
         _log_tool_call("inspect_process", {"pid": pid}, result)
         return result
@@ -183,7 +179,9 @@ def inspect_process(pid: int, expected_start_time: str = None) -> dict:
         _log_tool_call("inspect_process", {"pid": pid}, result)
         return result
 
-    if expected_start_time is not None and read_start_time(pid) != expected_start_time:
+    if expected_start_time is not None and (
+        read_boot_id() != expected_boot_id or read_start_time(pid) != expected_start_time
+    ):
         result = {"status": "target_changed", "pid": pid}
         _log_tool_call("inspect_process", {"pid": pid}, result)
         return result
@@ -206,6 +204,11 @@ def list_processes() -> dict:
     接続を持たないプロセスも追加調査できるよう、PIDと起動時刻を返す。
     読み取り中に終了・置換されたプロセスは一覧に含めない。
     """
+    boot_id = read_boot_id()
+    if boot_id is None:
+        result = {"status": "identity_unavailable", "count": 0, "processes": []}
+        _log_tool_call("list_processes", {}, result)
+        return result
     processes = []
     for entry in os.listdir("/proc"):
         if not entry.isdigit():
@@ -231,7 +234,11 @@ def list_processes() -> dict:
             continue
         processes.append({"pid": pid, "comm": comm, "uid": uid, "start_time": start_time})
 
-    result = {"status": "ok", "count": len(processes), "processes": processes}
+    if read_boot_id() != boot_id:
+        result = {"status": "identity_unavailable", "count": len(processes), "processes": processes}
+        _log_tool_call("list_processes", {}, {"status": result["status"], "count": len(processes)})
+        return result
+    result = {"status": "ok", "count": len(processes), "processes": processes, "boot_id": boot_id}
     # 全件をログに書くとjsonlが肥大化するため、件数のみ記録する(processesの中身はresultとして呼び出し元へは渡る)。
     _log_tool_call("list_processes", {}, {"status": "ok", "count": len(processes)})
     return result
@@ -371,7 +378,36 @@ def inspect_service(service_name: str) -> dict:
 
     summary = {k: properties.get(k) for k in _INSPECT_SERVICE_KEYS if k in properties}
 
+    # A service's MainPID is only an inspectable process target when the
+    # service still names the same PID after its /proc identity was read.
+    main_process = None
+    try:
+        main_pid = int(properties.get("MainPID", "0"))
+    except ValueError:
+        main_pid = 0
+    boot_id = read_boot_id()
+    start_time = read_start_time(main_pid)
+    if main_pid > 0 and boot_id is not None and start_time is not None:
+        try:
+            confirmed = subprocess.run(
+                ["systemctl", "show", service_name, "--no-pager", "--property=MainPID"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        except subprocess.TimeoutExpired:
+            confirmed = None
+        if (
+            confirmed is not None
+            and confirmed.returncode == 0
+            and confirmed.stdout.strip() == f"MainPID={main_pid}"
+            and read_boot_id() == boot_id
+        ):
+            main_process = {"pid": main_pid, "start_time": start_time, "boot_id": boot_id}
+
     result = {"status": "ok", "service_name": service_name, "properties": summary}
+    if main_process is not None:
+        result["main_process"] = main_process
     _log_tool_call("inspect_service", {"service_name": service_name}, result)
     return result
 
