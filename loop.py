@@ -11,7 +11,9 @@ from actions import (
     ActionValidationError,
     NoAction,
     inspect_process,
+    inspect_service,
     list_processes,
+    list_services,
     read_logs,
     validate_next_action,
 )
@@ -23,6 +25,8 @@ TOOL_HANDLERS = {
     "inspect_process": inspect_process,
     "list_processes": list_processes,
     "read_logs": read_logs,
+    "list_services": list_services,
+    "inspect_service": inspect_service,
 }
 
 

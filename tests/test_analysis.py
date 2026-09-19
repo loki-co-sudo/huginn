@@ -82,7 +82,7 @@ VALID_JUDGMENT_RESPONSE = {
     "recommended_actions": VALID_RESPONSE["recommended_actions"],
     "next_action": {
         "action": "inspect_process",
-        "args": {"pid": 7788, "log_source": None},
+        "args": {"pid": 7788, "log_source": None, "service_name": None},
         "reason": "外部への不審な接続元プロセスを確認したい",
     },
 }

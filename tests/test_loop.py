@@ -38,7 +38,11 @@ def _judgment(action="none", pid=None, hypotheses=None):
     return {
         "hypotheses": hypotheses or [],
         "recommended_actions": [],
-        "next_action": {"action": action, "args": {"pid": pid, "log_source": None}, "reason": "test"},
+        "next_action": {
+            "action": action,
+            "args": {"pid": pid, "log_source": None, "service_name": None},
+            "reason": "test",
+        },
     }
 
 
@@ -47,7 +51,7 @@ def _fake_inspect(pid):
 
 
 def _judgment_for(action, reason="test", **args):
-    full_args = {"pid": None, "log_source": None}
+    full_args = {"pid": None, "log_source": None, "service_name": None}
     full_args.update(args)
     return {
         "hypotheses": [],
@@ -149,6 +153,38 @@ def test_loop_executes_list_processes_and_read_logs_in_sequence():
     assert result.observation["tool_results"][0]["args"] == {}
     assert result.observation["tool_results"][1]["action"] == "read_logs"
     assert result.observation["tool_results"][1]["args"] == {"source": "recent"}
+
+
+def test_loop_executes_list_services_then_inspect_service_in_sequence():
+    script = [
+        _judgment_for("list_services"),
+        _judgment_for("inspect_service", service_name="loki-killswitch.service"),
+        _judgment_for("none"),
+    ]
+    client = ScriptedClient(script)
+    fake_handlers = {
+        "list_services": lambda: {
+            "status": "ok",
+            "total_count": 100,
+            "notable_count": 1,
+            "notable": [{"unit": "loki-killswitch.service", "active": "failed", "sub": "auto-restart"}],
+        },
+        "inspect_service": lambda service_name: {
+            "status": "ok",
+            "service_name": service_name,
+            "properties": {"SubState": "auto-restart", "NRestarts": "174786"},
+        },
+    }
+
+    with patch.dict(loop.TOOL_HANDLERS, fake_handlers), patch("loop.retrieve", return_value=[]):
+        result = loop.run_loop(OBSERVATION, client=client)
+
+    assert result.stop_reason == "no_action"
+    assert len(result.steps) == 3
+    assert result.observation["tool_results"][0]["action"] == "list_services"
+    assert result.observation["tool_results"][1]["action"] == "inspect_service"
+    assert result.observation["tool_results"][1]["args"] == {"service_name": "loki-killswitch.service"}
+    assert result.observation["tool_results"][1]["result"]["properties"]["NRestarts"] == "174786"
 
 
 def test_loop_injects_retrieved_reference_into_observation():

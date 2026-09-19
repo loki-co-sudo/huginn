@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -18,14 +19,20 @@ _JOURNALCTL_ARGS = {
     "kernel": ["-n", "50", "-k"],
 }
 
-# Phase 5/6.2: risk=="read_only_local"のみループが自動実行してよい(§8の承認方針)。
+# Phase 5/6.2/6.3: risk=="read_only_local"のみループが自動実行してよい(§8の承認方針)。
 # いずれもこのマシン自身への読み取り専用操作。対象ホストを選ぶ種類のツール
 # (run_nmap等)は別のrisk区分になる想定で、追加時はここに書く。
 RISK = {
     "inspect_process": "read_only_local",
     "list_processes": "read_only_local",
     "read_logs": "read_only_local",
+    "list_services": "read_only_local",
+    "inspect_service": "read_only_local",
 }
+
+_SERVICE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9@_.\-]+\.service$")
+# 「壊れているかもしれない」を示すsystemdのsub state。list_servicesはこれらを中心に返す。
+_NOTABLE_SUB_STATES = {"auto-restart", "failed"}
 
 
 class ActionValidationError(Exception):
@@ -92,6 +99,33 @@ def validate_next_action(next_action: dict, observation: dict):
         args = {"source": source}
         if _already_executed(observation, action, args):
             raise ActionValidationError(f"read_logs(source={source}) was already executed in this loop")
+        return {"action": action, "args": args, "reason": reason}
+
+    if action == "list_services":
+        args = {}
+        if _already_executed(observation, action, args):
+            raise ActionValidationError("list_services was already executed in this loop")
+        return {"action": action, "args": args, "reason": reason}
+
+    if action == "inspect_service":
+        name = raw_args.get("service_name")
+        if not isinstance(name, str) or not _SERVICE_NAME_PATTERN.match(name):
+            raise ActionValidationError(f"inspect_service requires a valid *.service unit name, got {name!r}")
+
+        known_units = set()
+        for r in observation.get("tool_results", []):
+            if r.get("action") == "list_services":
+                for s in (r.get("result") or {}).get("notable", []):
+                    known_units.add(s.get("unit"))
+        if name not in known_units:
+            raise ActionValidationError(
+                f"service '{name}' does not appear in a prior list_services result; "
+                "refusing to inspect an unverified service"
+            )
+
+        args = {"service_name": name}
+        if _already_executed(observation, action, args):
+            raise ActionValidationError(f"inspect_service(service_name={name}) was already executed in this loop")
         return {"action": action, "args": args, "reason": reason}
 
     raise ActionValidationError(f"no handler registered for allowlisted action '{action}'")
@@ -207,6 +241,109 @@ def read_logs(source: str) -> dict:
     _log_tool_call(
         "read_logs", {"source": source}, {"status": "ok", "source": source, "line_count": len(lines)}
     )
+    return result
+
+
+def list_services() -> dict:
+    """systemdサービスユニットを列挙し、正常でない状態(failed/auto-restart等)のものを中心に返す
+    (読み取り専用、sudoは使わない)。
+
+    2026-09-19の実機インシデント(loki-killswitch/loki-protectionが数万回クラッシュループ
+    していたのに気づかなかった)を踏まえて追加した。`ss`ベースの観測はネットワーク接続が
+    無いプロセスの故障を検知できないため、サービスの健全性を独立した調査経路として持つ。
+    """
+    try:
+        completed = subprocess.run(
+            ["systemctl", "list-units", "--type=service", "--all", "--no-legend", "--no-pager", "--plain"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except subprocess.TimeoutExpired:
+        result = {"status": "timeout"}
+        _log_tool_call("list_services", {}, result)
+        return result
+
+    if completed.returncode != 0:
+        result = {"status": "error", "stderr": completed.stderr.strip()[:300]}
+        _log_tool_call("list_services", {}, result)
+        return result
+
+    services = []
+    for line in completed.stdout.splitlines():
+        parts = line.split(None, 4)
+        if len(parts) < 4:
+            continue
+        unit, load, active, sub = parts[:4]
+        description = parts[4] if len(parts) > 4 else ""
+        services.append({"unit": unit, "load": load, "active": active, "sub": sub, "description": description})
+
+    notable = [s for s in services if s["active"] == "failed" or s["sub"] in _NOTABLE_SUB_STATES]
+
+    result = {"status": "ok", "total_count": len(services), "notable_count": len(notable), "notable": notable}
+    _log_tool_call(
+        "list_services", {}, {"status": "ok", "total_count": len(services), "notable_count": len(notable)}
+    )
+    return result
+
+
+# systemctl showの全出力(数百行)をそのままLLMへ渡すとcontextを圧迫するため、
+# 実際の調査(今回のインシデント)で使った項目だけに絞る。
+_INSPECT_SERVICE_KEYS = [
+    "LoadState",
+    "ActiveState",
+    "SubState",
+    "UnitFileState",
+    "MainPID",
+    "NRestarts",
+    "ExecMainStartTimestamp",
+    "ExecStart",
+    "CapabilityBoundingSet",
+    "User",
+    "Result",
+]
+
+
+def inspect_service(service_name: str) -> dict:
+    """systemctl showで1つのサービスの詳細プロパティを読む(読み取り専用、sudoは使わない)。"""
+    if not _SERVICE_NAME_PATTERN.match(service_name):
+        result = {"status": "invalid_service_name", "service_name": service_name}
+        _log_tool_call("inspect_service", {"service_name": service_name}, result)
+        return result
+
+    try:
+        completed = subprocess.run(
+            ["systemctl", "show", service_name, "--no-pager"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except subprocess.TimeoutExpired:
+        result = {"status": "timeout", "service_name": service_name}
+        _log_tool_call("inspect_service", {"service_name": service_name}, result)
+        return result
+
+    if completed.returncode != 0:
+        result = {"status": "error", "service_name": service_name, "stderr": completed.stderr.strip()[:300]}
+        _log_tool_call("inspect_service", {"service_name": service_name}, result)
+        return result
+
+    properties = {}
+    for line in completed.stdout.splitlines():
+        key, _, value = line.partition("=")
+        if key:
+            properties[key] = value
+
+    # 存在しないunit名でもsystemctl showは終了コード0・LoadState=not-foundを返す。
+    if not properties or properties.get("LoadState") == "not-found":
+        result = {"status": "not_found", "service_name": service_name}
+        _log_tool_call("inspect_service", {"service_name": service_name}, result)
+        return result
+
+    summary = {k: properties.get(k) for k in _INSPECT_SERVICE_KEYS if k in properties}
+
+    result = {"status": "ok", "service_name": service_name, "properties": summary}
+    _log_tool_call("inspect_service", {"service_name": service_name}, result)
     return result
 
 

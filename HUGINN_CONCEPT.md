@@ -3,8 +3,8 @@
 > **Huginn --- Observe. Think. Act.**\
 > Lokiと共にセキュリティの世界を観測し、考え、行動するローカルAIエージェント。
 
-**Status:** Phase 6.2 (list_processes / read_logs tools) complete\
-**Last updated:** 2026-09-18
+**Status:** Phase 6.3 (list_services / inspect_service tools) complete\
+**Last updated:** 2026-09-19
 
 ------------------------------------------------------------------------
 
@@ -578,7 +578,10 @@ LLMとプログラム間の通信は可能な限り構造化する。
 -   [x] RAG
 -   [x] RAG: 複数コーパス横断検索(THM + ai-security-audit)
 -   [x] Tool: list_processes / read_logs
+-   [x] Tool: list_services / inspect_service
 -   [ ] Tool: run_nmap / capture_traffic(対象スコープの判断待ち)
+-   [ ] サービス健全性を独立したObservationにする(未確定、要相談)
+-   [ ] 定期実行・継続監視化(未確定、要相談)
 -   [ ] AI-EDR / ai-security-audit integration
 
 ------------------------------------------------------------------------
@@ -824,10 +827,39 @@ Schemaは`if/then`等の条件分岐に対応しない(実績ベースで単純�
 
 `--loop --live`（実機`ss`）では3ステップで`no_action`により自然終了：1ステップ目でモデルが`list_processes`を提案・実行（454件）、2ステップ目で`read_logs(log_source=kernel)`を提案・実行（50行）、3ステップ目で追加調査不要と判断。**モデルは`args`の無関係なフィールドにも値を入れてくることがあった**（例：`list_processes`を提案しつつ`args.log_source`に`"recent"`を、`read_logs`を提案しつつ`args.pid`に`2420008`を入れる）。Controller側が「そのactionに必要なフィールドだけを読む」設計だったため、これらの余分な値は実害なく無視された。schemaのenumだけでなく、Controllerが値の意味まで踏み込んで検証する設計の効果がここでも確認できた。自由記述の`reason`は今回も言語指定を無視する例（中国語混じりの応答）があった。
 
+### Phase 6.3 --- ツール追加: list_services / inspect_service（2026-09-19、実インシデント対応から）
+
+Phase 6.2で見つけた`loki-killswitch.service`/`loki-protection.service`のクラッシュループを実際に調査・修復する過程で、**Huginnの現行ツールセットでは全く手が出せなかった**（systemdユニットの状態確認・capability設定の読み取り・設定編集・パッケージ再インストールのどれも無い）。修復自体はれい（Claude
+Code本体）が直接行ったが、この経験から「`ss`ベースの観測はネットワーク接続の無いプロセス障害を検知できない」という観測範囲の穴が明確になったため、まず読み取り専用で安全に追加できる分をすぐ実装した。
+
+-   `actions.py` --- `list_services()`（`systemctl list-units --type=service
+    --all`をargv形式で呼び、`failed`/`auto-restart`状態のユニットだけを`notable`として返す。全件を返すとcontextを圧迫するため）、`inspect_service(name)`（`systemctl
+    show <name>`で1ユニットの詳細プロパティを読む。関連性の高い項目だけに絞る：`ActiveState`/`SubState`/`NRestarts`/`ExecStart`/`CapabilityBoundingSet`等）。`service_name`は正規表現(`^[A-Za-z0-9@_.\-]+\.service$`)で検証し、かつ`inspect_process`のpidと同様に**直前の`list_services`結果に実在するユニット名以外は拒否**する
+-   `schema.py`/`prompts.py` --- `args`に`service_name`フィールドを追加、4アクション目・5アクション目として説明を追加
+-   `main.py` --- `--list-services`/`--inspect-service NAME`
+-   `tests/` --- validation（不正なユニット名・list_services結果に無いユニット名の拒否・重複実行拒否）、ハンドラ単体（存在しないユニットで`LoadState=not-found`かつ終了コード0を返すsystemctlの実際の挙動を再現）、ループ内での`list_services`→`inspect_service`の連携を確認
+
+実機での動作確認：`--list-services`は156ユニット中`notable_count: 0`（今夜の修復が効いていることの副次的な確認にもなった）。`--inspect-service loki-protection.service`は`CapabilityBoundingSet`まで含めて正しく取得できた。存在しないユニット名でも`not_found`を正しく返す（`systemctl show`は未知ユニットでも終了コード0・`LoadState=not-found`を返すため、終了コードだけでは判定できないことを実機で確認済み）。
+
 ### 次の最小単位：Phase 7 --- AI-EDR / ai-security-audit Integration
 
 §12はここを「既存の`Loki-Hearing/ai-edr/agent_controller`との統合可能性を検討する」と明記しているが、実際の会話では対象が`ai-security-audit`に変わった。いずれにせよ実装ではなく**判断のフェーズ**。「Huginnをai-security-auditの選択肢として組み込む」（GUIの1モードとして、等）は、既存コードへ大規模変更を加える前に統合方法そのものをひろと検討する必要がある。`run_nmap`/`capture_traffic`の追加も、対象スコープの許可（localhost限定か、THM
 VPN範囲か等）をひろと決めてから着手する。
+
+### 検討中の拡張案（2026-09-19、実インシデント対応を受けて。未着手・未確定）
+
+今夜の`loki-killswitch`/`loki-protection`クラッシュループ対応は、Huginnの現行スコープでは「調査すらできない」ことを露呈した。Phase
+6.3で読み取り専用ツール(`list_services`/`inspect_service`)は追加したが、それだけでは埋まらない、もっと構造的な穴が2つ見えている。どちらも設計判断が要るため、着手前にひろと相談する。
+
+1.  **サービス健全性を独立した観測の起点にする**（現状は`ss`が唯一の一次観測でPhase
+    3以来変わっていない。`list_services`は今のところ`inspect_process`と同じ「追加調査ツール」止まりで、hypothesesの中で言及されないと呼ばれる保証が無い）。`observe.py`の`ss`相当を、`systemctl list-units`ベースの独立したObservationとして持たせ、`main.py --check-services`のような形で「ネットワークとは無関係に、まず落ちてるサービスが無いか見る」経路を作る。これは`observe.py`の隣に`observe_services.py`を足す程度の実装量で済みそうだが、「2種類の観測をjudge()にどう同時に渡すか」（今のJUDGMENT_SCHEMAは`connections`前提で書かれている）は設計をやり直す必要がある。
+2.  **定期実行・継続監視化**（今夜の根本原因は「誰も気づかなかった」ことで、Huginn自体はその日まで一度も動いていなかった）。`cron`等でHuginnを定期的に(例:
+    1日1回)`--loop`実行し、`notable`なサービスや不審な接続が見つかった場合だけひろに通知する、という運用が考えられる。ただしこれは今日決めた「Huginnは自動実行しない、常に人間が起動する」という前提（§13）を部分的に変えることになるため、単独では決めない：
+    -   通知だけ(検知→デスクトップ通知等)に留め、実行(ツールの自動承認範囲拡大)はしない、という線引きを維持するなら§13と矛盾しない
+    -   通知の手段（`notify-send`？ `loki-protection`のように専用の通知経路を持つ？）も未定
+    -   「1日1回」等の間隔、何を「通知に値する」と判断するかの基準も未定
+
+どちらも次にHuginnへ着手するときの候補としてここに残す。今夜は実装しない。
 
 ------------------------------------------------------------------------
 

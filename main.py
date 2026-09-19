@@ -9,7 +9,9 @@ from actions import (
     NoAction,
     inspect_process,
     inspect_process_sudo,
+    inspect_service,
     list_processes,
+    list_services,
     read_logs,
     validate_next_action,
 )
@@ -144,6 +146,16 @@ def main():
         help="judge()を介さず、read_logs(source)を人間の判断で直接実行する(recent/errors/kernel)",
     )
     parser.add_argument(
+        "--list-services",
+        action="store_true",
+        help="judge()を介さず、list_services()を人間の判断で直接実行する",
+    )
+    parser.add_argument(
+        "--inspect-service",
+        metavar="NAME",
+        help="judge()を介さず、inspect_service(name)を人間の判断で直接実行する(例: loki-killswitch.service)",
+    )
+    parser.add_argument(
         "--loop",
         action="store_true",
         help="単発のjudge()ではなく、Agent Loop(Observe/Analyze/Decide/Executeの自動反復)を実行する",
@@ -163,6 +175,14 @@ def main():
 
     if args.read_logs is not None:
         print(json.dumps(read_logs(args.read_logs), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.list_services:
+        print(json.dumps(list_services(), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.inspect_service is not None:
+        print(json.dumps(inspect_service(args.inspect_service), ensure_ascii=False, indent=2))
         return 0
 
     if args.loop:

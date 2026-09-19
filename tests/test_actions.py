@@ -10,7 +10,9 @@ from actions import (
     NoAction,
     inspect_process,
     inspect_process_sudo,
+    inspect_service,
     list_processes,
+    list_services,
     read_logs,
     validate_next_action,
 )
@@ -68,6 +70,64 @@ def test_validate_next_action_rejects_unknown_log_source():
     next_action = {"action": "read_logs", "args": {"log_source": "/etc/shadow"}, "reason": "x"}
     with pytest.raises(ActionValidationError):
         validate_next_action(next_action, OBSERVATION)
+
+
+def test_validate_next_action_list_services_is_accepted():
+    next_action = {"action": "list_services", "args": {}, "reason": "サービスの健全性を確認したい"}
+    result = validate_next_action(next_action, OBSERVATION)
+    assert result == {"action": "list_services", "args": {}, "reason": "サービスの健全性を確認したい"}
+
+
+def test_validate_next_action_rejects_duplicate_list_services():
+    observation = dict(OBSERVATION)
+    observation["tool_results"] = [{"step": 1, "action": "list_services", "args": {}, "result": {}}]
+    next_action = {"action": "list_services", "args": {}, "reason": "x"}
+    with pytest.raises(ActionValidationError):
+        validate_next_action(next_action, observation)
+
+
+def test_validate_next_action_inspect_service_known_unit_is_accepted():
+    observation = dict(OBSERVATION)
+    observation["tool_results"] = [
+        {
+            "step": 1,
+            "action": "list_services",
+            "args": {},
+            "result": {"notable": [{"unit": "loki-killswitch.service"}]},
+        }
+    ]
+    next_action = {
+        "action": "inspect_service",
+        "args": {"service_name": "loki-killswitch.service"},
+        "reason": "クラッシュループしてないか確認したい",
+    }
+    result = validate_next_action(next_action, observation)
+    assert result == {
+        "action": "inspect_service",
+        "args": {"service_name": "loki-killswitch.service"},
+        "reason": "クラッシュループしてないか確認したい",
+    }
+
+
+def test_validate_next_action_rejects_unlisted_service_name():
+    # list_servicesの結果に出てきてないサービス名は拒否する(pidの実在チェックと同じ理由)。
+    next_action = {
+        "action": "inspect_service",
+        "args": {"service_name": "invented-fake.service"},
+        "reason": "x",
+    }
+    with pytest.raises(ActionValidationError):
+        validate_next_action(next_action, OBSERVATION)
+
+
+def test_validate_next_action_rejects_malformed_service_name():
+    observation = dict(OBSERVATION)
+    observation["tool_results"] = [
+        {"step": 1, "action": "list_services", "args": {}, "result": {"notable": [{"unit": "; rm -rf /"}]}}
+    ]
+    next_action = {"action": "inspect_service", "args": {"service_name": "; rm -rf /"}, "reason": "x"}
+    with pytest.raises(ActionValidationError):
+        validate_next_action(next_action, observation)
 
 
 def test_validate_next_action_rejects_pid_not_in_observation():
@@ -174,6 +234,75 @@ def test_read_logs_uses_journalctl_without_shell(tmp_path, monkeypatch):
     assert "shell" not in kwargs
     assert result["status"] == "ok"
     assert result["line_count"] == 2
+
+
+def test_list_services_on_this_machine_succeeds(tmp_path, monkeypatch):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    result = list_services()
+    assert result["status"] == "ok"
+    assert isinstance(result["notable"], list)
+    assert result["total_count"] >= result["notable_count"]
+
+
+def test_list_services_parses_fake_systemctl_output_without_shell(tmp_path, monkeypatch):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    fake_output = (
+        "loki-killswitch.service                              loaded    activating auto-restart Loki KillSwitch\n"
+        "sshd.service                                          loaded    active     running    OpenSSH server\n"
+    )
+    fake = MagicMock(returncode=0, stdout=fake_output, stderr="")
+
+    with patch("actions.subprocess.run", return_value=fake) as mock_run:
+        result = list_services()
+
+    args, kwargs = mock_run.call_args
+    assert args[0][0] == "systemctl"
+    assert "shell" not in kwargs
+    assert result["total_count"] == 2
+    assert result["notable_count"] == 1
+    assert result["notable"][0]["unit"] == "loki-killswitch.service"
+    assert result["notable"][0]["sub"] == "auto-restart"
+
+
+def test_inspect_service_rejects_malformed_name(tmp_path, monkeypatch):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    result = inspect_service("; rm -rf /")
+    assert result == {"status": "invalid_service_name", "service_name": "; rm -rf /"}
+
+
+def test_inspect_service_reports_not_found_for_unknown_unit(tmp_path, monkeypatch):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    fake = MagicMock(returncode=0, stdout="LoadState=not-found\nActiveState=inactive\n", stderr="")
+
+    with patch("actions.subprocess.run", return_value=fake):
+        result = inspect_service("nonexistent-fake.service")
+
+    assert result == {"status": "not_found", "service_name": "nonexistent-fake.service"}
+
+
+def test_inspect_service_extracts_relevant_properties_without_shell(tmp_path, monkeypatch):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    fake_output = (
+        "LoadState=loaded\n"
+        "ActiveState=activating\n"
+        "SubState=auto-restart\n"
+        "MainPID=0\n"
+        "NRestarts=174786\n"
+        "ExecStart={ path=/usr/local/bin/loki-killswitch ; argv[]=... }\n"
+        "SomeIrrelevantProperty=noise\n"
+    )
+    fake = MagicMock(returncode=0, stdout=fake_output, stderr="")
+
+    with patch("actions.subprocess.run", return_value=fake) as mock_run:
+        result = inspect_service("loki-killswitch.service")
+
+    args, kwargs = mock_run.call_args
+    assert args[0] == ["systemctl", "show", "loki-killswitch.service", "--no-pager"]
+    assert "shell" not in kwargs
+    assert result["status"] == "ok"
+    assert result["properties"]["SubState"] == "auto-restart"
+    assert result["properties"]["NRestarts"] == "174786"
+    assert "SomeIrrelevantProperty" not in result["properties"]
 
 
 def test_inspect_process_sudo_invokes_sudo_exactly_once(tmp_path, monkeypatch):

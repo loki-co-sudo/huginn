@@ -40,9 +40,16 @@ ANALYSIS_SCHEMA = {
 # (Phase 2実機テストで、モデルにss出力を読ませると接続の向き・ポートを取り違える例が
 # 複数回観測されたため。詳細はHUGINN_CONCEPT.md 16章参照)。
 
-# Phase 4/6.2: モデルが提案できるツールのallowlist。"none"は「追加調査は不要」を表す。
+# Phase 4/6.2/6.3: モデルが提案できるツールのallowlist。"none"は「追加調査は不要」を表す。
 # actions.pyのRISK/TOOL_HANDLERSと一致させること(ここが唯一の許可リスト)。
-ALLOWED_ACTION_NAMES = ["inspect_process", "list_processes", "read_logs", "none"]
+ALLOWED_ACTION_NAMES = [
+    "inspect_process",
+    "list_processes",
+    "read_logs",
+    "list_services",
+    "inspect_service",
+    "none",
+]
 
 # journalctlのソース。actions.pyの_JOURNALCTL_SOURCESと一致させること。
 ALLOWED_LOG_SOURCES = ["recent", "errors", "kernel"]
@@ -60,13 +67,15 @@ NEXT_ACTION_SCHEMA = {
             "description": (
                 "actionごとに使うフィールドだけ埋め、他はnullにする。"
                 "'inspect_process'はpid、'read_logs'はlog_source、"
-                "'list_processes'/'none'はどちらもnull。"
+                "'inspect_service'はservice_name、"
+                "'list_processes'/'list_services'/'none'は全てnull。"
             ),
             "properties": {
                 "pid": {"type": ["integer", "null"]},
                 "log_source": {"type": ["string", "null"], "enum": ALLOWED_LOG_SOURCES + [None]},
+                "service_name": {"type": ["string", "null"]},
             },
-            "required": ["pid", "log_source"],
+            "required": ["pid", "log_source", "service_name"],
             "additionalProperties": False,
         },
         "reason": {"type": "string"},

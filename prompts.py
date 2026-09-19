@@ -62,6 +62,15 @@ Respond with a JSON object with exactly these keys:
   - "read_logs": read recent system log entries. "args.log_source" must
     be one of "recent" (general recent activity), "errors"
     (error-priority and above), or "kernel" (kernel ring buffer).
+  - "list_services": list systemd services that are not in a normal
+    running/stopped state (failed, crash-looping, etc). Use this to
+    check the machine's overall health, not just its network
+    connections — a service can be broken with no network activity
+    at all.
+  - "inspect_service": look up one systemd service in detail.
+    "args.service_name" MUST be a unit name that literally appears in
+    a prior "list_services" tool_result — never invent one. Ends in
+    ".service".
   - "none": no further investigation needed.
   Set every "args" field you are not using to null (e.g. "args.pid" is
   null unless action is "inspect_process"). Never propose an action
