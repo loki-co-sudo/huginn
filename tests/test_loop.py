@@ -283,3 +283,23 @@ def test_loop_does_not_mutate_input_or_previous_judgments(monkeypatch, tmp_path)
     assert observation == {"connections": [{"pid": 7788}], "tool_results": []}
     assert result.steps[0]["judgment"]["observation"]["tool_results"] == []
     assert len(result.steps[1]["judgment"]["observation"]["tool_results"]) == 1
+
+
+def test_loop_inspects_listed_process_after_context_trim(monkeypatch, tmp_path):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    monkeypatch.setattr("config.LOOP_TOKEN_BUDGET", 1)
+    script = [_judgment_for("list_processes"), _judgment("inspect_process", 999), _judgment("none")]
+    calls = []
+
+    def inspect(pid, expected_start_time):
+        calls.append((pid, expected_start_time))
+        return {"status": "ok", "pid": pid}
+
+    handlers = {
+        "list_processes": lambda: {"status": "ok", "processes": [{"pid": 999, "start_time": "123"}]},
+        "inspect_process": inspect,
+    }
+    with patch.dict(loop.TOOL_HANDLERS, handlers), patch("actions.read_start_time", return_value="123"):
+        result = loop.run_loop(OBSERVATION, client=ScriptedClient(script))
+    assert result.stop_reason == "no_action"
+    assert calls == [(999, "123")]

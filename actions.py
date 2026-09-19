@@ -8,6 +8,7 @@ import sys
 import time
 
 import config
+from process_identity import read_start_time
 from schema import ALLOWED_ACTION_NAMES, ALLOWED_LOG_SOURCES
 
 _PROC_READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_proc_reader.py")
@@ -48,7 +49,7 @@ class NoAction:
 
 def _already_executed(observation: dict, action: str, args: dict) -> bool:
     return any(
-        r.get("action") == action and (r.get("args") or {}) == args
+        r.get("action") == action and {k: v for k, v in (r.get("args") or {}).items() if k != "expected_start_time"} == args
         for r in observation.get("tool_results", [])
     )
 
@@ -71,11 +72,21 @@ def validate_next_action(next_action: dict, observation: dict):
 
     if action == "inspect_process":
         pid = raw_args.get("pid")
-        if not isinstance(pid, int):
+        if type(pid) is not int or pid <= 0:
             raise ActionValidationError(f"inspect_process requires an integer pid, got {pid!r}")
 
         known_pids = {c.get("pid") for c in observation.get("connections", [])}
-        if pid not in known_pids:
+        listed_start_time = None
+        for record in observation.get("tool_results", []):
+            result = record.get("result") or {}
+            if record.get("action") != "list_processes" or result.get("status") != "ok":
+                continue
+            for process in result.get("processes", []):
+                if process.get("pid") == pid:
+                    value = process.get("start_time")
+                    if isinstance(value, str) and value.isdigit():
+                        listed_start_time = value
+        if pid not in known_pids and listed_start_time is None:
             raise ActionValidationError(
                 f"pid {pid} does not appear in the given observation; refusing to inspect an unverified pid"
             )
@@ -83,6 +94,10 @@ def validate_next_action(next_action: dict, observation: dict):
         args = {"pid": pid}
         if _already_executed(observation, action, args):
             raise ActionValidationError(f"inspect_process(pid={pid}) was already executed in this loop")
+        if listed_start_time is not None:
+            if read_start_time(pid) != listed_start_time:
+                raise ActionValidationError(f"pid {pid} disappeared or changed since process listing")
+            args["expected_start_time"] = listed_start_time
         return {"action": action, "args": args, "reason": reason}
 
     if action == "list_processes":
@@ -131,8 +146,12 @@ def validate_next_action(next_action: dict, observation: dict):
     raise ActionValidationError(f"no handler registered for allowlisted action '{action}'")
 
 
-def inspect_process(pid: int) -> dict:
+def inspect_process(pid: int, expected_start_time: str = None) -> dict:
     """/procを直接読む読み取り専用の調査。sudoは使わず、権限不足は事実として返す(§13)。"""
+    if expected_start_time is not None and read_start_time(pid) != expected_start_time:
+        result = {"status": "target_changed", "pid": pid}
+        _log_tool_call("inspect_process", {"pid": pid}, result)
+        return result
     proc_dir = f"/proc/{pid}"
     if not os.path.isdir(proc_dir):
         result = {"status": "not_found", "pid": pid}
@@ -164,6 +183,11 @@ def inspect_process(pid: int) -> dict:
         _log_tool_call("inspect_process", {"pid": pid}, result)
         return result
 
+    if expected_start_time is not None and read_start_time(pid) != expected_start_time:
+        result = {"status": "target_changed", "pid": pid}
+        _log_tool_call("inspect_process", {"pid": pid}, result)
+        return result
+
     result = {
         "status": "ok",
         "pid": pid,
@@ -179,8 +203,8 @@ def inspect_process(pid: int) -> dict:
 def list_processes() -> dict:
     """/procを列挙し稼働中プロセスの一覧を返す(読み取り専用、sudoは使わない)。
 
-    inspect_processはネットワーク接続に紐づくpidしか調べられないため、接続を持たない
-    プロセス(永続化目的のバックグラウンドプロセス等)を見つけるための入口として追加した。
+    接続を持たないプロセスも追加調査できるよう、PIDと起動時刻を返す。
+    読み取り中に終了・置換されたプロセスは一覧に含めない。
     """
     processes = []
     for entry in os.listdir("/proc"):
@@ -188,6 +212,9 @@ def list_processes() -> dict:
             continue
         pid = int(entry)
         proc_dir = f"/proc/{pid}"
+        start_time = read_start_time(pid)
+        if start_time is None:
+            continue
         try:
             with open(f"{proc_dir}/comm", encoding="utf-8") as f:
                 comm = f.read().strip()
@@ -200,7 +227,9 @@ def list_processes() -> dict:
         except (FileNotFoundError, PermissionError):
             # 列挙中にプロセスが終了した、または権限不足。全体は失敗させずスキップする。
             continue
-        processes.append({"pid": pid, "comm": comm, "uid": uid})
+        if read_start_time(pid) != start_time:
+            continue
+        processes.append({"pid": pid, "comm": comm, "uid": uid, "start_time": start_time})
 
     result = {"status": "ok", "count": len(processes), "processes": processes}
     # 全件をログに書くとjsonlが肥大化するため、件数のみ記録する(processesの中身はresultとして呼び出し元へは渡る)。
