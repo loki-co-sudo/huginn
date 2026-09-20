@@ -36,6 +36,22 @@ RAG_CORPORA = [
         "root": os.path.expanduser("~/projects/ai-security-audit/reports"),
         "glob": "**/*.md",
     },
+    # loki-incident-response(別プロジェクト)の過去Incident記録。2026-09-21時点で
+    # 2ファイル・約28KB。read-only、Huginn側からは一切書き込まない。原因欄の
+    # 「仮説」と「確認済み」の区別、恒久対策の実装状況等はテキストとしてそのまま
+    # 検索対象になるが、Huginn側でその区別を解釈・検証する仕組み(R1のケース管理・
+    # R3の記憶検索)はまだ実装していない。
+    {
+        "name": "loki-incident-response-incidents",
+        "root": os.path.expanduser("~/projects/loki-incident-response/incidents"),
+        "glob": "**/*.md",
+    },
+    # 同上、Playbook(事前手順書)。2026-09-21時点で3ファイル・約16KB。
+    {
+        "name": "loki-incident-response-playbooks",
+        "root": os.path.expanduser("~/projects/loki-incident-response/playbooks"),
+        "glob": "**/*.md",
+    },
 ]
 RAG_TOP_N = int(os.environ.get("HUGINN_RAG_TOP_N", "3"))
 # 1文書からLLMのcontextへ渡すsnippetの最大文字数。
