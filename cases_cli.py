@@ -1,0 +1,132 @@
+"""R1: ケース操作のコマンド(作成・一覧・表示・出力・取り込み・削除・期限切れの削除)。モデルは使わない。"""
+
+import json
+import sys
+
+import redaction
+from importer import ObservationImportError, import_observation, load_observation_file
+from models import SCHEMA_VERSION
+from reporting import render_case
+from storage import Store, StorageError
+
+
+def _fail(message: str) -> int:
+    print(f"[huginn] {message}", file=sys.stderr)
+    return 2
+
+
+def _require_case(store, case_id):
+    case = store.get_case(case_id)
+    if case is None:
+        print(f"[huginn] ケースが見つかりません: {case_id}", file=sys.stderr)
+    return case
+
+
+def open_store(path: str = None) -> Store:
+    store = Store(path)
+    store.open()
+    return store
+
+
+def new_case(store, objective: str, target_scope: dict = None) -> int:
+    # 利用者が入力した文章にも秘密が入り得るため、保存前にマスクする。
+    objective, _ = redaction.redact_untrusted(objective)
+    workspace = store.ensure_default_workspace()
+    case = store.create_case(workspace.id, objective, target_scope or {})
+    print(case.id)
+    return 0
+
+
+def list_cases(store) -> int:
+    cases = store.list_cases()
+    if not cases:
+        print("（ケースはありません）")
+    for case in cases:
+        runs = len(store.list_runs(case.id))
+        print(f"{case.id}  {case.status}  実行{runs}回  {case.objective}")
+    return 0
+
+
+def show_case(store, case_id: str) -> int:
+    if _require_case(store, case_id) is None:
+        return 2
+    print(render_case(store, case_id), end="")
+    return 0
+
+
+def export_case(store, case_id: str) -> int:
+    case = _require_case(store, case_id)
+    if case is None:
+        return 2
+    runs = store.list_runs(case_id)
+    document = {
+        "schema_version": SCHEMA_VERSION,
+        "case": case.to_dict(),
+        "runs": [r.to_dict() for r in runs],
+        "evidence": [e.to_dict() for e in store.list_evidence(case_id=case_id)],
+        "actions": [a.to_dict() for a in store.executed_actions(case_id)],
+        "claims": [c.to_dict() for c in store.list_claims(case_id)],
+    }
+    print(json.dumps(document, ensure_ascii=False, indent=2))
+    return 0
+
+
+def import_file(store, case_id: str, path: str) -> int:
+    case = _require_case(store, case_id)
+    if case is None:
+        return 2
+    try:
+        evidence, created = import_observation(store, case, load_observation_file(path))
+    except ObservationImportError as exc:
+        return _fail(f"取り込めません: {exc}")
+    if created:
+        print(f"取り込みました: 証拠 {evidence.id[:8]}（マスク {evidence.redaction_version}）")
+    else:
+        print(f"重複のため取り込みませんでした: 既存の証拠 {evidence.id[:8]}")
+    return 0
+
+
+def delete_case(store, case_id: str) -> int:
+    if _require_case(store, case_id) is None:
+        return 2
+    store.delete_case(case_id)
+    print(f"削除しました: {case_id}（会話・証拠・主張を削除。監査には内容を含まない削除記録だけを残します）")
+    return 0
+
+
+def purge_expired(store) -> int:
+    purged = store.purge_expired()
+    print(f"保持期間を過ぎた証拠を{len(purged)}件削除しました")
+    return 0
+
+
+def run_case_command(args) -> int:
+    """case系のフラグがあれば実行して終了コードを返す。無ければNone。"""
+    if not (args.case_new or args.case_list or args.case_show or args.case_export
+            or args.case_import or args.case_delete or args.purge_expired):
+        return None
+    if args.case_import and not args.case:
+        return _fail("--case-import には --case CASE_ID が必要です")
+    try:
+        store = open_store()
+    except StorageError as exc:
+        return _fail(f"データベースを開けません: {exc}")
+    try:
+        if args.case_new:
+            scope = json.loads(args.scope) if args.scope else {}
+            return new_case(store, args.case_new, scope)
+        if args.case_list:
+            return list_cases(store)
+        if args.case_show:
+            return show_case(store, args.case_show)
+        if args.case_export:
+            return export_case(store, args.case_export)
+        if args.case_import:
+            return import_file(store, args.case, args.case_import)
+        if args.case_delete:
+            return delete_case(store, args.case_delete)
+        return purge_expired(store)
+    except (StorageError, json.JSONDecodeError) as exc:
+        return _fail(f"失敗しました: {exc}")
+    finally:
+        store.close()

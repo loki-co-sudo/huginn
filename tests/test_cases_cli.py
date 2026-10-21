@@ -1,0 +1,133 @@
+import json
+import os
+import sys
+from unittest.mock import patch
+
+import pytest
+
+import config
+import loop
+import main
+from storage import Store
+from tests.test_loop import OBSERVATION, ScriptedClient, _fake_inspect, _judgment
+
+
+def run_cli(monkeypatch, capsys, *argv):
+    monkeypatch.setattr(sys, "argv", ["main.py", *argv])
+    code = main.main()
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def _new_case(monkeypatch, capsys, objective="不審な通信の調査"):
+    code, out, _ = run_cli(monkeypatch, capsys, "--case-new", objective)
+    assert code == 0
+    return out.strip().splitlines()[-1]
+
+
+def test_new_list_and_show_without_a_model(monkeypatch, capsys):
+    case_id = _new_case(monkeypatch, capsys)
+    code, out, _ = run_cli(monkeypatch, capsys, "--case-list")
+    assert code == 0 and case_id in out and "不審な通信の調査" in out
+    code, out, _ = run_cli(monkeypatch, capsys, "--case-show", case_id)
+    assert code == 0 and "## 仮説（未確認）" in out and "不審な通信の調査" in out
+
+
+def test_the_objective_is_masked_before_it_is_stored(monkeypatch, capsys):
+    case_id = _new_case(monkeypatch, capsys, "調査 password=hunter2 を使う件")
+    _, out, _ = run_cli(monkeypatch, capsys, "--case-show", case_id)
+    assert "hunter2" not in out
+
+
+def test_import_then_show_and_duplicate_import_is_reported(monkeypatch, capsys, tmp_path):
+    case_id = _new_case(monkeypatch, capsys)
+    obs = tmp_path / "obs.json"
+    obs.write_text(json.dumps({"source": "ss -tunapH", "capture": {"kind": "fixture"}, "connections": [{"pid": 612, "process_name": "sshd"}]}), encoding="utf-8")
+    code, out, err = run_cli(monkeypatch, capsys, "--case", case_id, "--case-import", str(obs))
+    assert code == 0 and "取り込みました" in out
+    code, out, err = run_cli(monkeypatch, capsys, "--case", case_id, "--case-import", str(obs))
+    assert code == 0 and "重複" in out
+    _, shown, _ = run_cli(monkeypatch, capsys, "--case-show", case_id)
+    assert shown.count("import") >= 1 and "証拠一覧" in shown
+
+
+def test_import_errors_are_reported_with_a_nonzero_exit_code(monkeypatch, capsys, tmp_path):
+    case_id = _new_case(monkeypatch, capsys)
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"connections": ', encoding="utf-8")
+    code, _, err = run_cli(monkeypatch, capsys, "--case", case_id, "--case-import", str(bad))
+    assert code == 2 and "JSON" in err
+    code, _, err = run_cli(monkeypatch, capsys, "--case-import", str(bad))
+    assert code == 2 and "--case" in err
+
+
+def test_export_is_json_with_a_schema_version(monkeypatch, capsys):
+    case_id = _new_case(monkeypatch, capsys)
+    code, out, _ = run_cli(monkeypatch, capsys, "--case-export", case_id)
+    data = json.loads(out)
+    assert code == 0 and data["schema_version"] == 1 and data["case"]["id"] == case_id
+    assert set(data) >= {"case", "runs", "evidence", "actions", "claims"}
+
+
+def test_unknown_case_is_an_error(monkeypatch, capsys):
+    for flag in ("--case-show", "--case-export", "--case-delete"):
+        code, _, err = run_cli(monkeypatch, capsys, flag, "no-such-case")
+        assert code == 2 and "見つかりません" in err
+
+
+def test_delete_removes_the_case(monkeypatch, capsys):
+    case_id = _new_case(monkeypatch, capsys)
+    code, out, _ = run_cli(monkeypatch, capsys, "--case-delete", case_id)
+    assert code == 0
+    _, listing, _ = run_cli(monkeypatch, capsys, "--case-list")
+    assert case_id not in listing
+
+
+def test_purge_expired_runs_without_error(monkeypatch, capsys):
+    _new_case(monkeypatch, capsys)
+    code, out, _ = run_cli(monkeypatch, capsys, "--purge-expired")
+    assert code == 0 and "0件" in out
+
+
+def test_loop_without_a_case_never_touches_the_database(monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr("loop.config.LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setattr(main, "_load_observation", lambda live: OBSERVATION)
+    monkeypatch.setattr(main, "OllamaClient", lambda: ScriptedClient([_judgment("none")]))
+    code, out, _ = run_cli(monkeypatch, capsys, "--loop")
+    assert code == 0
+    assert not os.path.exists(config.DB_PATH)
+    assert json.loads(out)["storage"] is None
+
+
+def test_loop_with_a_case_saves_and_a_second_run_does_not_repeat_the_action(monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr("loop.config.LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setattr("actions.read_boot_id", lambda: "test-boot")
+    monkeypatch.setattr("actions.read_start_time", lambda pid: {612: "6120", 7788: "77880"}.get(pid))
+    case_id = _new_case(monkeypatch, capsys)
+    monkeypatch.setattr(main, "_load_observation", lambda live: OBSERVATION)
+
+    monkeypatch.setattr(main, "OllamaClient", lambda: ScriptedClient([_judgment("inspect_process", 7788), _judgment("none")]))
+    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}), patch("loop.retrieve", return_value=[]):
+        code, out, err = run_cli(monkeypatch, capsys, "--loop", "--case", case_id)
+    assert code == 0 and json.loads(out)["storage"]["saved"] is True and "ケースに保存しました" in err
+
+    # 再開: 同じ操作の提案は、記録済みなので実行せず拒否する。
+    monkeypatch.setattr(main, "OllamaClient", lambda: ScriptedClient([_judgment("inspect_process", 7788)]))
+    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}), patch("loop.retrieve", return_value=[]):
+        code, out, _ = run_cli(monkeypatch, capsys, "--loop", "--case", case_id)
+    assert json.loads(out)["stop_reason"] == "rejected"
+
+    _, shown, _ = run_cli(monkeypatch, capsys, "--case-show", case_id)
+    assert "inspect_process" in shown
+
+
+def test_loop_with_an_unknown_case_stops_before_calling_the_model(monkeypatch, capsys):
+    monkeypatch.setattr(main, "_load_observation", lambda live: OBSERVATION)
+    monkeypatch.setattr(main, "OllamaClient", lambda: pytest.fail("the model must not be created"))
+    code, _, err = run_cli(monkeypatch, capsys, "--loop", "--case", "no-such-case")
+    assert code == 2 and "見つかりません" in err
+
+
+def test_the_database_file_is_private(monkeypatch, capsys):
+    _new_case(monkeypatch, capsys)
+    assert oct(os.stat(config.DB_PATH).st_mode & 0o777) == "0o600"

@@ -339,6 +339,10 @@ class Store:
                    config_version=row["config_version"], started_at=row["started_at"], owner=json.loads(row["owner"]),
                    ended_at=row["ended_at"], stop_reason=row["stop_reason"])
 
+    def list_runs(self, case_id):
+        return [self._run(r) for r in self._con.execute(
+            "SELECT * FROM runs WHERE case_id = ? ORDER BY started_at, id", (case_id,))]
+
     def get_action(self, action_id):
         row = self._con.execute("SELECT * FROM action_events WHERE id = ?", (action_id,)).fetchone()
         return None if row is None else self._action(row)

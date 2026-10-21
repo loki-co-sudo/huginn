@@ -1,0 +1,114 @@
+"""R1: ケースを「事実・該当なし・取得失敗・仮説・確認済み・未確認の操作・次の確認・証拠」に分けて日本語で表示する。
+
+モデルなしで読める。取得失敗と「該当なし」(観測は成功して対象が無かった)を混ぜず、中断した実行や結果不明の
+操作を成功と表示しない。仮説は常に「未確認」で、確認済みの結論とは別の節に置く。
+"""
+
+from datetime import datetime
+
+_STATUS_LABEL = {
+    "unavailable": "取得できなかった",
+    "permission_denied": "権限不足",
+    "timeout": "時間切れ",
+    "error": "エラー",
+}
+_ORIGIN_LABEL = {"model": "モデル", "user": "利用者", "system": "システム"}
+_OPEN_ACTION = ("started", "proposed", "validated", "unknown")
+
+
+def _time(ts) -> str:
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S") if ts else "-"
+
+
+def _short(identifier) -> str:
+    return (identifier or "")[:8]
+
+
+def _summary(evidence) -> str:
+    content = evidence.content if isinstance(evidence.content, dict) else {}
+    parts = []
+    for key in ("pid", "comm", "service_name", "source", "command", "line_count", "count", "total_count"):
+        if key in content:
+            parts.append(f"{key}={content[key]}")
+    raw = content.get("status")
+    if raw and raw != "ok":
+        parts.append(f"status={raw}")
+    if evidence.coverage.get("truncated"):
+        parts.append(f"一部のみ（省略{evidence.coverage.get('omitted_count', 0)}件）")
+    return ", ".join(parts) or "（内容は証拠一覧を参照）"
+
+
+def _line(evidence) -> str:
+    return f"- 証拠 {_short(evidence.id)} {evidence.source}: {_summary(evidence)}（{_time(evidence.observed_at)}）"
+
+
+def render_case(store, case_id: str) -> str:
+    case = store.get_case(case_id)
+    if case is None:
+        raise KeyError(case_id)
+    runs = store.list_runs(case_id)
+    evidence = store.list_evidence(case_id=case_id)
+    claims = store.list_claims(case_id)
+    actions = store.executed_actions(case_id)
+
+    facts = [e for e in evidence if e.status == "ok" and e.coverage.get("found", True)]
+    not_found = [e for e in evidence if e.status == "ok" and not e.coverage.get("found", True)]
+    failed = [e for e in evidence if e.status != "ok"]
+    unverified = [c for c in claims if c.verification_status == "unverified"]
+    confirmed = [c for c in claims if c.verification_status == "confirmed"]
+    dropped = [c for c in claims if c.verification_status in ("invalidated", "rejected")]
+    open_actions = [a for a in actions if a.status in _OPEN_ACTION]
+    interrupted_runs = [r for r in runs if r.status == "interrupted"]
+    partial = [e for e in facts if e.coverage.get("truncated")]
+
+    out = [f"# ケース: {case.objective}", ""]
+    out.append(f"ID: {case.id}　状態: {case.status}　作成: {_time(case.created_at)}　実行: {len(runs)}回")
+    out.append(f"対象範囲: {case.target_scope or '（指定なし）'}")
+
+    def section(title, lines, note=None):
+        out.extend(["", f"## {title}"])
+        if note:
+            out.append(note)
+        out.extend(lines or ["（なし）"])
+
+    section("事実（取得できた観測）", [_line(e) for e in facts],
+            "ツールが報告した観測です。ツールの出力をHuginnの確定診断とはみなしません。")
+    section("該当なし（観測は成功し、対象が存在しなかった）",
+            [f"- 証拠 {_short(e.id)} {e.source}: {_summary(e)}" for e in not_found])
+    section("取得できなかったもの（失敗。該当なしとは別）", [
+        f"- 証拠 {_short(e.id)} {e.source}: {_STATUS_LABEL.get(e.status, e.status)} — {_summary(e)}" for e in failed
+    ])
+    section("仮説（未確認）", [
+        f"- [{_ORIGIN_LABEL.get(c.origin, c.origin)}の仮説・未確認] {c.statement}"
+        f"（根拠の証拠: {', '.join(_short(i) for i in c.evidence_ids) or 'なし'}）" for c in unverified
+    ])
+    section("確認済みの結論", [f"- [{_ORIGIN_LABEL.get(c.origin, c.origin)}] {c.statement}" for c in confirmed])
+    section("失効・却下された主張", [
+        f"- ({'失効' if c.verification_status == 'invalidated' else '却下'}) {c.statement}" for c in dropped
+    ])
+
+    unknown_lines = [
+        f"- 操作 {a.tool} {a.canonical_args}: 結果不明（{a.status}）。再実行していません。実行 {_short(a.run_id)}"
+        for a in open_actions
+    ] + [
+        f"- 実行 {_short(r.id)}: 中断された実行（{_time(r.started_at)}開始、理由: {r.stop_reason or '-'}）"
+        for r in interrupted_runs
+    ]
+    section("未確認・結果不明の操作", unknown_lines)
+
+    checks = []
+    if unverified:
+        checks.append(f"- 未確認の仮説が{len(unverified)}件あります。根拠の証拠を確認し、利用者が確認済み・却下を判断してください。")
+    if open_actions or interrupted_runs:
+        checks.append("- 結果不明の操作があります。状態を実機で確認してから、必要なら手動で再度調査してください（自動では再実行しません）。")
+    if partial:
+        checks.append(f"- 一部のみ取得できた証拠が{len(partial)}件あります。省略された範囲は未確認です。")
+    if failed:
+        checks.append(f"- 取得できなかった項目が{len(failed)}件あります。原因（権限・コマンド・時間）を解消して再取得してください。")
+    section("次の確認（状態から機械的に導いた項目。モデルの提案ではありません）", checks)
+
+    section("証拠一覧", [
+        f"- {_short(e.id)}　{e.source}　{e.status}　{_time(e.observed_at)}　hash:{e.content_hash[:8]}　マスク:{e.redaction_version}"
+        for e in evidence
+    ])
+    return "\n".join(out) + "\n"

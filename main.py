@@ -15,10 +15,15 @@ from actions import (
     read_logs,
     validate_next_action,
 )
+import cases_cli
+import config
 from analysis import AnalysisValidationError, judge
+from case_recorder import CaseRecorder
 from loop import run_loop
 from observe import build_observation, collect_connections, parse_ss_output
 from ollama_client import OllamaClient, OllamaClientError
+from redaction import REDACTION_VERSION
+from storage import StorageError
 
 FIXTURE_PATH = "fixtures/sample_connections.txt"
 
@@ -65,11 +70,39 @@ def _run_analysis(live: bool) -> int:
     return 0
 
 
-def _run_loop(live: bool) -> int:
+def _run_loop(live: bool, case_id: str = None) -> int:
     observation = _load_observation(live)
-    client = OllamaClient()
+    recorder = None
+    prior_actions = None
+    store = None
+    if case_id:
+        # --case を指定したときだけ保存する(指定が無ければDBに触れない)。
+        try:
+            store = cases_cli.open_store()
+        except StorageError as exc:
+            print(f"[huginn] データベースを開けません: {exc}", file=sys.stderr)
+            return 2
+        case = store.get_case(case_id)
+        if case is None:
+            store.close()
+            print(f"[huginn] ケースが見つかりません: {case_id}", file=sys.stderr)
+            return 2
+        # 前回の異常終了を中断として確定してから、記録済みの操作(結果不明を含む)を重複拒否に使う。
+        store.recover_interrupted_runs()
+        prior_actions = store.executed_actions(case.id)
+        client = OllamaClient()
+        recorder = CaseRecorder(
+            store, case, model=getattr(client, "model", config.MODEL),
+            config_version=f"num_ctx={config.NUM_CTX};redaction={REDACTION_VERSION}",
+        )
+    else:
+        client = OllamaClient()
 
-    loop_result = run_loop(observation, client=client)
+    try:
+        loop_result = run_loop(observation, client=client, recorder=recorder, prior_actions=prior_actions)
+    finally:
+        if store is not None:
+            store.close()
 
     for step in loop_result.steps:
         if step.get("retrieved"):
@@ -94,6 +127,14 @@ def _run_loop(live: bool) -> int:
     )
 
     print(f"[huginn] loop stopped: {loop_result.stop_reason} ({len(loop_result.steps)} step(s))", file=sys.stderr)
+    if loop_result.storage is not None:
+        if loop_result.storage["saved"]:
+            print(
+                f"[huginn] ケースに保存しました: case={loop_result.storage['case_id']} run={loop_result.storage['run_id']}",
+                file=sys.stderr,
+            )
+        else:
+            print(f"[huginn] ケースに保存されませんでした: {loop_result.storage['error']}", file=sys.stderr)
     if loop_result.partial_evidence_ids:
         print(
             f"[huginn] 入力の予算に収めるため一部のみモデルに渡した証拠: {', '.join(loop_result.partial_evidence_ids)}"
@@ -182,7 +223,23 @@ def main():
         action="store_true",
         help="単発のjudge()ではなく、Agent Loop(Observe/Analyze/Decide/Executeの自動反復)を実行する",
     )
+    parser.add_argument("--db", metavar="PATH", help="ケースのデータベースの場所(既定: ~/.local/share/huginn/huginn.db)")
+    parser.add_argument("--case", metavar="CASE_ID", help="--loopの実行をこのケースに保存・再開する / --case-importの取り込み先")
+    parser.add_argument("--case-new", metavar="OBJECTIVE", help="調査の目的を指定してケースを作る(IDを出力)")
+    parser.add_argument("--scope", metavar="JSON", help="--case-newの対象範囲(JSONオブジェクト)")
+    parser.add_argument("--case-list", action="store_true", help="ケースの一覧を表示する")
+    parser.add_argument("--case-show", metavar="CASE_ID", help="ケースを日本語で表示する(モデル不要)")
+    parser.add_argument("--case-export", metavar="CASE_ID", help="ケースをJSONで出力する")
+    parser.add_argument("--case-import", metavar="FILE", help="観測JSONを証拠として取り込む(--caseが必要。モデル不要)")
+    parser.add_argument("--case-delete", metavar="CASE_ID", help="ケースと配下の証拠・主張を削除する")
+    parser.add_argument("--purge-expired", action="store_true", help="保持期間を過ぎた証拠を削除する")
     args = parser.parse_args()
+
+    if args.db:
+        config.DB_PATH = args.db
+    case_exit = cases_cli.run_case_command(args)
+    if case_exit is not None:
+        return case_exit
 
     if args.inspect_pid is not None:
         print(json.dumps(inspect_process(args.inspect_pid), ensure_ascii=False, indent=2))
@@ -208,7 +265,7 @@ def main():
         return 0
 
     if args.loop:
-        return _run_loop(args.live)
+        return _run_loop(args.live, args.case)
 
     return _run_analysis(args.live)
 
