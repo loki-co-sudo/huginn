@@ -541,3 +541,63 @@ def test_retrieval_failure_is_recorded_and_does_not_stop_the_run(monkeypatch, tm
     assert result.stop_reason == "no_action"
     assert "OSError" in result.steps[0]["retrieval_error"]
     assert result.observation["reference"] == []
+
+
+# --- R0-4: 中断(Ctrl+C) ---
+
+def test_interrupt_during_the_model_call_returns_the_partial_result(monkeypatch, tmp_path):
+    monkeypatch.setattr("loop.config.LOG_DIR", str(tmp_path))
+
+    class InterruptedClient:
+        def chat(self, *args, **kwargs):
+            raise KeyboardInterrupt
+
+    result = loop.run_loop(OBSERVATION, client=InterruptedClient())
+
+    assert result.stop_reason == "interrupted"
+    assert result.steps == [{"step": 1, "interrupted": {"operation": "judge"}}]
+    assert result.unanalyzed_evidence_ids == ["initial"]
+    assert [r["stop_reason"] for r in _loop_log_records(tmp_path)] == ["interrupted"]
+
+
+def test_interrupt_during_a_tool_records_it_as_neither_executed_nor_absent(monkeypatch, tmp_path):
+    monkeypatch.setattr("loop.config.LOG_DIR", str(tmp_path))
+    client = ScriptedClient([_judgment("inspect_process", 7788), _judgment("none")])
+
+    def interrupted(pid, **_):
+        raise KeyboardInterrupt
+
+    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": interrupted}):
+        result = loop.run_loop(OBSERVATION, client=client)
+
+    assert result.stop_reason == "interrupted"
+    assert client.calls == 1
+    last = result.steps[-1]
+    assert last["interrupted"] == {"operation": "inspect_process", "args": {"pid": 7788, "expected_start_time": "77880", "expected_boot_id": "test-boot"}}
+    assert "executed" not in last  # 完了した操作として扱わない
+    assert "tool-1" not in result.evidence  # 結果は得られていない
+    assert last["judgment"] is not None and result.final_judgment is not None  # 取得済みの判断は残す
+    assert [r["stop_reason"] for r in _loop_log_records(tmp_path)] == ["interrupted"]
+
+
+def test_cli_exits_130_on_interrupt_and_reports_skipped_operation(monkeypatch, tmp_path, capsys):
+    import json
+    import main
+
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    result = loop.LoopResult(observation=OBSERVATION, stop_reason="interrupted")
+    monkeypatch.setattr(main, "_load_observation", lambda live: OBSERVATION)
+    monkeypatch.setattr(main, "run_loop", lambda *args, **kwargs: result)
+    assert main._run_loop(False) == 130
+
+    result = loop.LoopResult(
+        observation=OBSERVATION,
+        stop_reason="timeout",
+        skipped_operation={"operation": "judge", "remaining_sec": 12.0, "required_sec": 30.0},
+    )
+    monkeypatch.setattr(main, "run_loop", lambda *args, **kwargs: result)
+    capsys.readouterr()
+    assert main._run_loop(False) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["skipped_operation"]["operation"] == "judge"
+    assert "judge" in captured.err and "残り" in captured.err

@@ -84,6 +84,7 @@ def _run_loop(live: bool) -> int:
                 "final_judgment": loop_result.final_judgment,
                 "evidence": loop_result.evidence,
                 "unanalyzed_evidence_ids": loop_result.unanalyzed_evidence_ids,
+                "skipped_operation": loop_result.skipped_operation,
             },
             ensure_ascii=False,
             indent=2,
@@ -97,6 +98,15 @@ def _run_loop(live: bool) -> int:
         pending = loop_result.steps[-1]["pending_action"]
         print(f"[huginn] approval required for: {pending}", file=sys.stderr)
 
+    if loop_result.skipped_operation:
+        skipped = loop_result.skipped_operation
+        print(
+            f"[huginn] 残り時間不足で{skipped['operation']}を開始しなかった"
+            f"(残り{skipped['remaining_sec']:.0f}秒 < 必要{skipped['required_sec']:.0f}秒)",
+            file=sys.stderr,
+        )
+    if loop_result.stop_reason == "interrupted":
+        return 130  # SIGINT(Ctrl+C)の慣例
     return 1 if loop_result.stop_reason == "error" else 0
 
 

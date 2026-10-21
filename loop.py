@@ -91,8 +91,11 @@ def run_loop(
     deadline = _clock() + timeout_sec
 
     step_num = 0
+    step_record = None
+    in_flight = None  # 開始したが完了していない操作。中断時に「実行済みでも未実行でもない」と記録する。
     try:
         for step_num in range(1, max_steps + 1):
+            step_record = None
             remaining = deadline - _clock()
             if remaining < config.MODEL_CALL_MIN_SEC:
                 loop_result.stop_reason = "timeout"
@@ -103,6 +106,7 @@ def run_loop(
                 }
                 break
 
+            in_flight = {"operation": "judge"}
             try:
                 judgment = judge(deepcopy(observation), client=client, timeout=remaining)
             except OllamaClientError as exc:
@@ -114,6 +118,7 @@ def run_loop(
                 loop_result.stop_reason = "error"
                 break
 
+            in_flight = None
             # Record successful model inputs, not a claim of semantic correctness.
             judgment["evaluated_evidence_ids"] = ["initial", *context_ids]
             evaluated_ids.update(judgment["evaluated_evidence_ids"])
@@ -166,12 +171,14 @@ def run_loop(
 
             handler = TOOL_HANDLERS[validated["action"]]
             tool_error = None
+            in_flight = {"operation": validated["action"], "args": validated["args"]}
             try:
                 result = handler(**validated["args"], deadline=deadline)
             except Exception as exc:
                 # ハンドラが想定外の例外を出した。成功や「異常なし」にはせず、証拠に失敗として残して止める。
                 tool_error = {"type": type(exc).__name__, "message": str(exc)[:300]}
                 result = {"status": "tool_error", **tool_error}
+            in_flight = None
             observation["tool_results"].append(
                 {"step": step_num, "action": validated["action"], "args": validated["args"], "result": result}
             )
@@ -197,6 +204,12 @@ def run_loop(
             _trim_observation(observation, config.LOOP_TOKEN_BUDGET)
             retained = len(observation["tool_results"])
             context_ids = context_ids[-retained:] if retained else []
+    except KeyboardInterrupt:
+        # 中断された操作は結果が無いので証拠にも「実行済み」にも入れず、中断された事実だけを残す。
+        record = step_record if in_flight and in_flight["operation"] != "judge" and step_record else {"step": step_num}
+        record["interrupted"] = in_flight or {"operation": "between_operations"}
+        loop_result.steps.append(record)
+        loop_result.stop_reason = "interrupted"
     except Exception as exc:
         # 想定外の例外でも、取得済みの証拠・判断と停止理由を返し、実行記録を残す。
         loop_result.steps.append({"step": step_num, "error": f"unexpected_error: {_describe(exc)}"})
