@@ -48,6 +48,8 @@ def test_a_run_persists_initial_evidence_actions_and_results(recorder, store):
     assert run.owner["pid"] > 0 and run.owner["boot_id"]
     evidence = store.list_evidence(run_id=run.id)
     assert [e.source for e in evidence] == ["initial_observation", "inspect_process"]
+    # 初期観測はツール結果ではない(statusキーが無い)。取得失敗(error)として保存してはならない。
+    assert evidence[0].status == "ok" and evidence[0].coverage["found"] is True
     assert all(e.redaction_version == redaction.REDACTION_VERSION for e in evidence)
     tool_evidence = evidence[1]
     assert tool_evidence.status == "ok" and tool_evidence.content["pid"] == 7788
@@ -150,3 +152,13 @@ def test_resume_rejects_actions_already_recorded_even_when_their_result_is_unkno
 
     assert result.stop_reason == "rejected"  # 結果不明の操作を勝手に再実行しない
     assert "tool-1" not in result.evidence
+
+
+def test_the_report_shows_the_initial_observation_as_a_fact_not_a_failure(recorder, store):
+    from reporting import render_case
+
+    _run(recorder, [_judgment("none")])
+    text = render_case(store, recorder.case.id)
+    facts = text.split("## 事実")[1].split("## ")[0]
+    failures = text.split("## 取得できなかったもの")[1].split("## ")[0]
+    assert "initial_observation" in facts and "initial_observation" not in failures

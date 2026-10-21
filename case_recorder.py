@@ -48,7 +48,12 @@ class CaseRecorder:
 
     def _store_evidence(self, local_id, source, result, target=None):
         redacted, _ = redaction.redact_tool_result(result)
-        status, coverage = evidence_status_for(redacted)
+        if source == "initial_observation":
+            # 初期観測はツール結果ではなく(statusキーが無い)、取得できた観測そのもの。
+            # ツール結果用の対応表に通すと未知の値として取得失敗(error)に倒れてしまう。
+            status, coverage = "ok", {"found": True, "truncated": False, "omitted_count": 0}
+        else:
+            status, coverage = evidence_status_for(redacted)
         evidence = Evidence.create(
             run_id=self.run.id, source=source, status=status, content=redacted,
             parser_version=PARSER_VERSION, redaction_version=redaction.REDACTION_VERSION,

@@ -289,3 +289,43 @@ def test_expired_evidence_is_purged_by_the_workspace_retention(store):
     purged = store.purge_expired(now=1000.0 + 86400 * 100 + 1)  # 保持90日
     assert purged == [old.id]
     assert store.get_evidence(old.id) is None and store.get_evidence(new.id) is not None
+
+
+def test_a_really_killed_process_is_detected_as_interrupted(tmp_path):
+    """別プロセスが実行を開始したまま死んだ状況を、本物のプロセスで再現する(偽の所有者ではなく)。"""
+    import subprocess
+    import sys
+    import textwrap
+
+    path = str(tmp_path / "killed" / "huginn.db")
+    code = textwrap.dedent(f"""
+        import os, sys
+        sys.path.insert(0, {os.getcwd()!r})
+        from storage import Store, current_owner
+        s = Store({path!r}); s.open()
+        ws = s.ensure_default_workspace()
+        case = s.create_case(ws.id, "killed", {{}})
+        run = s.start_run(case.id, "m", "c", current_owner())
+        s.begin_action(run.id, "inspect_process", {{"pid": 1}})
+        print(run.id, flush=True)
+        os._exit(1)  # 終了処理(finish_run等)を一切せずに死ぬ
+    """)
+    proc = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=30)
+    run_id = proc.stdout.strip().splitlines()[-1]
+
+    s = Store(path)
+    s.open()
+    try:
+        assert s.get_run(run_id).status == "running"  # 死んだ直後はまだrunningのまま
+        assert s.recover_interrupted_runs() == [run_id]  # 既定の生存確認(pid/boot_id/start_time)で判定
+        assert s.get_run(run_id).status == "interrupted"
+        action = s.executed_actions(s.get_run(run_id).case_id)[0]
+        assert action.status == "unknown"
+    finally:
+        s.close()
+
+
+def test_a_live_process_is_not_marked_interrupted_by_a_concurrent_recovery(store):
+    run = store.start_run(_case(store).id, "m", "c", __import__("storage").current_owner())  # このテスト自身=生きている
+    assert store.recover_interrupted_runs() == []
+    assert store.get_run(run.id).status == "running"
