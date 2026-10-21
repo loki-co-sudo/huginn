@@ -6,11 +6,14 @@ OLLAMA_URL = os.environ.get("HUGINN_OLLAMA_URL", "http://localhost:11434")
 MODEL = os.environ.get("HUGINN_MODEL", "qwen3.5:4b")
 
 # CPU推論が基本運用のため、モデルロード込み・schema制約付き生成でも余裕を持たせる。
-# 実測: 351 tokenのschema制約付き応答で約50秒(eval約7 tok/s)。
-REQUEST_TIMEOUT = float(os.environ.get("HUGINN_REQUEST_TIMEOUT", "240"))
+# 実測: 351 tokenのschema制約付き応答で約50秒(eval約7 tok/s)。num_ctx 8192では入力約4700トークン
+# (処理約35 tok/s)+出力約500トークンで1回約230秒かかるため、余裕を見て600秒にしている。
+REQUEST_TIMEOUT = float(os.environ.get("HUGINN_REQUEST_TIMEOUT", "600"))
 
-# HUGINN_CONCEPT.md §11の基本設定に合わせる。
-NUM_CTX = int(os.environ.get("HUGINN_NUM_CTX", "4096"))
+# 2026-10-21に利用者の判断で4096から8192へ変更(HUGINN_CONCEPT.md §11の基本設定からの変更)。
+# 4096ではOllamaの入力上限が2050トークンで、指示文(約770)を除くと観測とツール結果に使える量が
+# 約900トークンしかなく、実走行が1〜2ステップで止まった。8192なら入力上限は6012トークン以上。
+NUM_CTX = int(os.environ.get("HUGINN_NUM_CTX", "8192"))
 
 LOG_DIR = os.environ.get("HUGINN_LOG_DIR", os.path.join(os.path.dirname(__file__), "logs"))
 
@@ -19,14 +22,15 @@ LOG_DIR = os.environ.get("HUGINN_LOG_DIR", os.path.join(os.path.dirname(__file__
 OBSERVE_STATE_FILTER = {"ESTAB", "LISTEN"}
 OBSERVE_CONNECTION_LIMIT = int(os.environ.get("HUGINN_OBSERVE_CONNECTION_LIMIT", "50"))
 
-# Phase 5: Agent Loopの停止条件。judge()は1回30〜130秒かかるため、
+# Phase 5: Agent Loopの停止条件。num_ctx 8192のjudge()は1回約230秒(実測)かかるため、
 # 5ステップ×余裕を見込んだ既定値にしている。
 LOOP_MAX_STEPS = int(os.environ.get("HUGINN_LOOP_MAX_STEPS", "5"))
-LOOP_TIMEOUT_SEC = float(os.environ.get("HUGINN_LOOP_TIMEOUT_SEC", "600"))
+LOOP_TIMEOUT_SEC = float(os.environ.get("HUGINN_LOOP_TIMEOUT_SEC", "1800"))
 # R0-4: 調査全体の期限(LOOP_TIMEOUT_SEC)に対し、残時間がこの値に満たない操作は開始しない。
-# モデル呼び出しは実測30〜130秒(CPU推論)のため下限を30秒とし、ローカルのツールは
+# モデル呼び出しは実測で約75〜130秒(num_ctx 4096)、約230秒(8192)のCPU推論のため、下限を180秒とする
+# (残りがこれ未満なら、始めても期限内に終わらない可能性が高い)。ローカルのツールは
 # サブプロセス上限(15秒)より短い数秒を最低限とする。
-MODEL_CALL_MIN_SEC = float(os.environ.get("HUGINN_MODEL_CALL_MIN_SEC", "30"))
+MODEL_CALL_MIN_SEC = float(os.environ.get("HUGINN_MODEL_CALL_MIN_SEC", "180"))
 TOOL_CALL_MIN_SEC = float(os.environ.get("HUGINN_TOOL_CALL_MIN_SEC", "5"))
 
 # R0-4: 1回のツール結果がモデルのプロンプト予算(PROMPT_TOKEN_BUDGET)を単独で超えないための上限。

@@ -457,9 +457,9 @@ def test_model_call_receives_the_remaining_time(clock, monkeypatch, tmp_path):
     monkeypatch.setattr("loop.config.LOG_DIR", str(tmp_path))
     client = TimedClient([_judgment("none")], clock)
 
-    loop.run_loop(OBSERVATION, client=client, timeout_sec=120)
+    loop.run_loop(OBSERVATION, client=client, timeout_sec=300)
 
-    assert client.timeouts == [120]
+    assert client.timeouts == [300]
 
 
 def test_model_call_is_not_started_without_the_required_time(clock, monkeypatch, tmp_path):
