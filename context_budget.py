@@ -50,10 +50,12 @@ def system_prompt_tokens(system_prompt: str) -> int:
     return estimate_tokens(system_prompt, _PROSE_CHARS_PER_TOKEN) + _TEMPLATE_OVERHEAD_TOKENS
 
 
-def prompt_token_budget() -> int:
+def prompt_token_budget(num_ctx: int = None) -> int:
+    """num_ctxを省略すると設定値。クライアントが別のnum_ctxで動くときは、そのクライアントの値を渡す。"""
     if config.PROMPT_TOKEN_BUDGET is not None:
         return config.PROMPT_TOKEN_BUDGET
-    return max(0, int((config.NUM_CTX - _OLLAMA_RESERVED_TOKENS) * _SAFETY))
+    num_ctx = config.NUM_CTX if num_ctx is None else num_ctx
+    return max(0, int((num_ctx - _OLLAMA_RESERVED_TOKENS) * _SAFETY))
 
 
 def fit_observation(system_prompt: str, observation: dict, budget: int = None) -> tuple:

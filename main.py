@@ -19,9 +19,11 @@ import cases_cli
 import config
 from analysis import AnalysisValidationError, judge
 from case_recorder import CaseRecorder
+from context_budget import ContextOverflow, fit_observation, prompt_token_budget
 from loop import run_loop
 from observe import build_observation, collect_connections, parse_ss_output
 from ollama_client import OllamaClient, OllamaClientError
+from prompts import JUDGMENT_SYSTEM_PROMPT
 from redaction import REDACTION_VERSION
 from storage import StorageError
 
@@ -41,8 +43,18 @@ def _run_analysis(live: bool) -> int:
     observation = _load_observation(live)
     client = OllamaClient()
 
+    # --loopと同じく、送る前にOllamaの入力上限へ収める(収めないと先頭4トークン以外が黙って切り詰められる)。
     try:
-        result = judge(observation, client=client)
+        view, coverage = fit_observation(
+            JUDGMENT_SYSTEM_PROMPT, observation,
+            budget=prompt_token_budget(getattr(client, "num_ctx", None)),
+        )
+    except ContextOverflow as exc:
+        print(f"[huginn] context_overflow: {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        result = judge(view, client=client)
     except OllamaClientError as exc:
         print(f"[huginn] request failed: {exc}", file=sys.stderr)
         return 1
@@ -51,6 +63,13 @@ def _run_analysis(live: bool) -> int:
         print(f"[huginn] raw content: {exc.raw_content}", file=sys.stderr)
         return 1
 
+    result["input_coverage"] = coverage
+    if coverage["trimmed"]:
+        print(
+            f"[huginn] 入力の予算に収めるため一部のみモデルに渡しました"
+            f"（省いた接続{coverage['connections_dropped']}件、参照資料{coverage['reference_dropped']}件）",
+            file=sys.stderr,
+        )
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
     try:
@@ -89,7 +108,11 @@ def _run_loop(live: bool, case_id: str = None) -> int:
             return 2
         # 前回の異常終了を中断として確定してから、記録済みの操作(結果不明を含む)を重複拒否に使う。
         store.recover_interrupted_runs()
-        prior_actions = store.executed_actions(case.id)
+        # 重複として拒否するのは、結果不明の(途中で終わった)操作だけ。成功済みの観測は、時間をあけて
+        # 同じ調査を再度行えるよう再取得を許す(同じ観測でも日時が違えば別の証拠として履歴に残る)。
+        prior_actions = [
+            a for a in store.executed_actions(case.id) if a.status in ("unknown", "started", "proposed", "validated")
+        ]
         client = OllamaClient()
         recorder = CaseRecorder(
             store, case, model=getattr(client, "model", config.MODEL),

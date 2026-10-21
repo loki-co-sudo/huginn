@@ -19,7 +19,7 @@ from actions import (
     validate_next_action,
 )
 from analysis import AnalysisValidationError, judge
-from context_budget import ContextOverflow, fit_observation
+from context_budget import ContextOverflow, fit_observation, prompt_token_budget
 from ollama_client import OllamaClient, OllamaClientError
 from prompts import JUDGMENT_SYSTEM_PROMPT
 from redaction import redact_text, redact_tool_result
@@ -119,7 +119,10 @@ def run_loop(
 
             # Ollamaは長すぎる入力を黙って切り詰める(指示文の大半が失われる)ため、送る前に予算へ収める。
             try:
-                view, coverage = fit_observation(JUDGMENT_SYSTEM_PROMPT, observation)
+                view, coverage = fit_observation(
+                    JUDGMENT_SYSTEM_PROMPT, observation,
+                    budget=prompt_token_budget(getattr(client, "num_ctx", None)),
+                )
             except ContextOverflow as exc:
                 loop_result.steps.append({"step": step_num, "error": f"context_overflow: {exc}"})
                 loop_result.stop_reason = "context_overflow"

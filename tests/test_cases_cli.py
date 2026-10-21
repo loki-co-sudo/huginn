@@ -99,7 +99,7 @@ def test_loop_without_a_case_never_touches_the_database(monkeypatch, capsys, tmp
     assert json.loads(out)["storage"] is None
 
 
-def test_loop_with_a_case_saves_and_a_second_run_does_not_repeat_the_action(monkeypatch, capsys, tmp_path):
+def test_loop_with_a_case_saves_and_a_later_run_may_observe_again(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr("loop.config.LOG_DIR", str(tmp_path / "logs"))
     monkeypatch.setattr("actions.read_boot_id", lambda: "test-boot")
     monkeypatch.setattr("actions.read_start_time", lambda pid: {612: "6120", 7788: "77880"}.get(pid))
@@ -111,14 +111,42 @@ def test_loop_with_a_case_saves_and_a_second_run_does_not_repeat_the_action(monk
         code, out, err = run_cli(monkeypatch, capsys, "--loop", "--case", case_id)
     assert code == 0 and json.loads(out)["storage"]["saved"] is True and "ケースに保存しました" in err
 
-    # 再開: 同じ操作の提案は、記録済みなので実行せず拒否する。
-    monkeypatch.setattr(main, "OllamaClient", lambda: ScriptedClient([_judgment("inspect_process", 7788)]))
+    # 意図した意味: 成功済みの観測は、再開した実行で再度取得できる(別の日時の証拠として履歴に残る)。
+    # 重複として拒否するのは結果不明の操作だけ(下のテスト)。
+    monkeypatch.setattr(main, "OllamaClient", lambda: ScriptedClient([_judgment("inspect_process", 7788), _judgment("none")]))
     with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}), patch("loop.retrieve", return_value=[]):
         code, out, _ = run_cli(monkeypatch, capsys, "--loop", "--case", case_id)
-    assert json.loads(out)["stop_reason"] == "rejected"
+    assert json.loads(out)["stop_reason"] == "no_action"
+
+    _, exported, _ = run_cli(monkeypatch, capsys, "--case-export", case_id)
+    data = json.loads(exported)
+    assert [a["status"] for a in data["actions"]] == ["succeeded", "succeeded"]
+    assert len([e for e in data["evidence"] if e["source"] == "inspect_process"]) == 2
+
+
+def test_loop_with_a_case_never_reruns_an_operation_whose_result_is_unknown(monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr("loop.config.LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setattr("actions.read_boot_id", lambda: "test-boot")
+    monkeypatch.setattr("actions.read_start_time", lambda pid: {612: "6120", 7788: "77880"}.get(pid))
+    case_id = _new_case(monkeypatch, capsys)
+    # 前回の実行が、inspect_processを開始した直後に落ちた状況(実行プロセスはもう居ない)。
+    store = Store(config.DB_PATH)
+    store.open()
+    run = store.start_run(case_id, "m", "c", {"pid": 99999999, "boot_id": "old-boot", "start_time": "1"})
+    store.begin_action(run.id, "inspect_process", {"pid": 7788, "expected_start_time": "77880", "expected_boot_id": "test-boot"})
+    store.close()
+
+    monkeypatch.setattr(main, "_load_observation", lambda live: OBSERVATION)
+    monkeypatch.setattr(main, "OllamaClient", lambda: ScriptedClient([_judgment("inspect_process", 7788)]))
+    ran = []
+    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": lambda **kw: ran.append(kw) or {"status": "ok"}}), patch(
+        "loop.retrieve", return_value=[]
+    ):
+        code, out, _ = run_cli(monkeypatch, capsys, "--loop", "--case", case_id)
+    assert json.loads(out)["stop_reason"] == "rejected" and ran == []  # 勝手に再実行しない
 
     _, shown, _ = run_cli(monkeypatch, capsys, "--case-show", case_id)
-    assert "inspect_process" in shown
+    assert "結果不明" in shown and "再実行していません" in shown
 
 
 def test_loop_with_an_unknown_case_stops_before_calling_the_model(monkeypatch, capsys):
@@ -131,3 +159,38 @@ def test_loop_with_an_unknown_case_stops_before_calling_the_model(monkeypatch, c
 def test_the_database_file_is_private(monkeypatch, capsys):
     _new_case(monkeypatch, capsys)
     assert oct(os.stat(config.DB_PATH).st_mode & 0o777) == "0o600"
+
+
+# --- 単発の分析(--loopなし)も、送る前に予算へ収める ---
+
+def test_one_shot_analysis_fits_the_prompt_and_reports_the_coverage(monkeypatch, capsys):
+    big = {**OBSERVATION, "connections": OBSERVATION["connections"] + [{"pid": 2000 + i, "start_time": str(i)} for i in range(300)]}
+    client = ScriptedClient([_judgment("none")])
+    sent = []
+    original = client.chat
+
+    def spy(system_prompt, user_prompt, **kwargs):
+        sent.append((system_prompt, user_prompt))
+        return original(system_prompt, user_prompt, **kwargs)
+
+    client.chat = spy
+    monkeypatch.setattr(main, "_load_observation", lambda live: big)
+    monkeypatch.setattr(main, "OllamaClient", lambda: client)
+    code, out, err = run_cli(monkeypatch, capsys)
+    assert code == 0
+    import context_budget
+
+    system, user = sent[0]
+    assert context_budget.system_prompt_tokens(system) + context_budget.estimate_tokens(user) <= context_budget.prompt_token_budget()
+    result = json.loads(out)
+    assert result["input_coverage"]["connections_dropped"] > 0
+    assert "一部のみ" in err
+
+
+def test_one_shot_analysis_that_cannot_fit_never_calls_the_model(monkeypatch, capsys):
+    monkeypatch.setattr("config.PROMPT_TOKEN_BUDGET", 10)
+    client = ScriptedClient([_judgment("none")])
+    monkeypatch.setattr(main, "_load_observation", lambda live: OBSERVATION)
+    monkeypatch.setattr(main, "OllamaClient", lambda: client)
+    code, _, err = run_cli(monkeypatch, capsys)
+    assert code == 1 and client.calls == 0 and "context_overflow" in err

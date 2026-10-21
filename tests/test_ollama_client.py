@@ -169,3 +169,30 @@ def test_chat_rejects_a_non_positive_timeout_without_calling_ollama(tmp_path):
         with pytest.raises(OllamaTimeoutError):
             client.chat("system", "user", timeout=0)
     mock_post.assert_not_called()
+
+
+# --- R0-5: 送信時の最後の砦。Ollamaに黙って切り詰められる長さのプロンプトは送らない ---
+
+def test_an_over_budget_prompt_is_never_sent(tmp_path):
+    from ollama_client import OllamaPromptTooLongError
+
+    client = _client(tmp_path)  # num_ctx=4096 -> 予算1843トークン
+    with patch("ollama_client.requests.post") as mock_post:
+        with pytest.raises(OllamaPromptTooLongError) as exc_info:
+            client.chat("system", "x" * 20000)
+    mock_post.assert_not_called()
+    assert exc_info.value.required_tokens > exc_info.value.budget_tokens == 1843
+    record = json.loads((tmp_path / "ollama_client.jsonl").read_text().strip().splitlines()[-1])
+    assert record["error"].startswith("prompt_too_long")
+
+
+def test_the_prompt_budget_follows_the_clients_own_num_ctx(tmp_path):
+    from ollama_client import OllamaClient
+
+    small = OllamaClient(base_url="http://x", model="m", timeout=5, num_ctx=4096, log_dir=str(tmp_path))
+    large = OllamaClient(base_url="http://x", model="m", timeout=5, num_ctx=8192, log_dir=str(tmp_path))
+    prompt = "x" * 4000  # 約2200トークン: 4096では収まらず、8192では収まる
+    with patch("ollama_client.requests.post", return_value=_fake_response()):
+        large.chat("system", prompt)
+        with pytest.raises(Exception):
+            small.chat("system", prompt)

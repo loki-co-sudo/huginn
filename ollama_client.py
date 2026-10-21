@@ -9,6 +9,7 @@ from typing import Any
 import requests
 
 import config
+import context_budget
 from redaction import redact_text
 
 
@@ -31,6 +32,18 @@ class OllamaHTTPError(OllamaClientError):
         self.status_code = status_code
         self.body = body
         super().__init__(f"Ollama returned HTTP {status_code}: {body}")
+
+
+class OllamaPromptTooLongError(OllamaClientError):
+    """プロンプトがOllamaの入力上限を超える。そのまま送ると黙って切り詰められるため、送らない。"""
+
+    def __init__(self, required_tokens, budget_tokens):
+        self.required_tokens = required_tokens
+        self.budget_tokens = budget_tokens
+        super().__init__(
+            f"prompt needs about {required_tokens} tokens but at most {budget_tokens} fit in num_ctx; "
+            "fit the observation first (context_budget.fit_observation) or raise HUGINN_NUM_CTX"
+        )
 
 
 class OllamaProtocolError(OllamaClientError):
@@ -90,6 +103,13 @@ class OllamaClient:
             "format": format,
             "options": {"num_ctx": self.num_ctx},
         }
+
+        # 最後の砦: Ollamaは入力が上限を超えると先頭4トークンだけ残して黙って切り詰める。送る前に止める。
+        required = context_budget.system_prompt_tokens(system_prompt) + context_budget.estimate_tokens(user_prompt)
+        budget = context_budget.prompt_token_budget(self.num_ctx)
+        if required > budget:
+            self._log(payload, error=f"prompt_too_long: needs about {required} tokens, at most {budget} fit")
+            raise OllamaPromptTooLongError(required, budget)
 
         if request_timeout <= 0:
             self._log(payload, error="timeout: no time left for the request")
