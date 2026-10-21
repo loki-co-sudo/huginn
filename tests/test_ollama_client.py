@@ -9,6 +9,7 @@ from ollama_client import (
     OllamaConnectionError,
     OllamaHTTPError,
     OllamaJSONError,
+    OllamaProtocolError,
     OllamaTimeoutError,
 )
 
@@ -101,3 +102,70 @@ def test_chat_invalid_json_content(tmp_path):
     ):
         with pytest.raises(OllamaJSONError):
             client.chat("system", "user")
+
+
+def _raw_response(body, status_code=200):
+    class RawResponse:
+        def __init__(self):
+            self.status_code = status_code
+            self.text = str(body)
+
+        def json(self):
+            if isinstance(body, Exception):
+                raise body
+            return body
+
+    return RawResponse()
+
+
+def test_chat_midstream_disconnect_is_a_client_error(tmp_path):
+    # Ollamaが応答の途中で落ちると、requestsはTimeout/ConnectionError以外の例外を出す。
+    client = _client(tmp_path)
+    for exc in (
+        requests.exceptions.ChunkedEncodingError("peer closed"),
+        requests.exceptions.ContentDecodingError("bad body"),
+    ):
+        with patch("ollama_client.requests.post", side_effect=exc):
+            with pytest.raises(OllamaConnectionError):
+                client.chat("system", "user")
+    record = json.loads((tmp_path / "ollama_client.jsonl").read_text().strip().splitlines()[-1])
+    assert record["error"].startswith("connection_error")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        ValueError("not json"),
+        ["not", "a", "dict"],
+        {"message": "not a dict"},
+        {"message": {"role": "assistant", "content": None}},
+        {"message": {"role": "assistant"}},
+    ],
+)
+def test_chat_malformed_body_is_a_protocol_error(tmp_path, body):
+    client = _client(tmp_path)
+    with patch("ollama_client.requests.post", return_value=_raw_response(body)):
+        with pytest.raises(OllamaProtocolError):
+            client.chat("system", "user")
+    record = json.loads((tmp_path / "ollama_client.jsonl").read_text().strip().splitlines()[-1])
+    assert record["error"].startswith("protocol_error")
+    assert record["parsed_ok"] is False
+
+
+def test_chat_per_call_timeout_is_clamped_to_the_client_timeout(tmp_path):
+    client = _client(tmp_path)  # timeout=5
+    with patch("ollama_client.requests.post", return_value=_fake_response()) as mock_post:
+        client.chat("system", "user", timeout=2.5)
+        assert mock_post.call_args.kwargs["timeout"] == 2.5
+        client.chat("system", "user", timeout=999)
+        assert mock_post.call_args.kwargs["timeout"] == 5
+        client.chat("system", "user")
+        assert mock_post.call_args.kwargs["timeout"] == 5
+
+
+def test_chat_rejects_a_non_positive_timeout_without_calling_ollama(tmp_path):
+    client = _client(tmp_path)
+    with patch("ollama_client.requests.post") as mock_post:
+        with pytest.raises(OllamaTimeoutError):
+            client.chat("system", "user", timeout=0)
+    mock_post.assert_not_called()

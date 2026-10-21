@@ -32,6 +32,15 @@ class OllamaHTTPError(OllamaClientError):
         super().__init__(f"Ollama returned HTTP {status_code}: {body}")
 
 
+class OllamaProtocolError(OllamaClientError):
+    """HTTP 200だがボディがOllamaの応答形式(JSONオブジェクト+message.content文字列)ではなかった。"""
+
+    def __init__(self, reason, raw_body=None):
+        self.reason = reason
+        self.raw_body = raw_body
+        super().__init__(f"Unexpected Ollama response body: {reason}")
+
+
 class OllamaJSONError(OllamaClientError):
     """message.contentがJSONとしてパースできなかった。"""
 
@@ -63,7 +72,12 @@ class OllamaClient:
         self.num_ctx = num_ctx or config.NUM_CTX
         self.log_dir = log_dir or config.LOG_DIR
 
-    def chat(self, system_prompt: str, user_prompt: str, format: Any = "json") -> ChatResult:
+    def chat(
+        self, system_prompt: str, user_prompt: str, format: Any = "json", timeout: float = None
+    ) -> ChatResult:
+        """timeoutは今回の要求だけに使う上限(秒)。クライアント既定値を超えては使わない。
+        呼び出し側が調査全体の残時間を渡す用途で、0以下なら要求を送らずOllamaTimeoutErrorにする。"""
+        request_timeout = self.timeout if timeout is None else min(timeout, self.timeout)
         payload = {
             "model": self.model,
             "messages": [
@@ -76,14 +90,19 @@ class OllamaClient:
             "options": {"num_ctx": self.num_ctx},
         }
 
+        if request_timeout <= 0:
+            self._log(payload, error="timeout: no time left for the request")
+            raise OllamaTimeoutError("no time left for the request")
+
         try:
             response = requests.post(
-                f"{self.base_url}/api/chat", json=payload, timeout=self.timeout
+                f"{self.base_url}/api/chat", json=payload, timeout=request_timeout
             )
         except requests.exceptions.Timeout as exc:
             self._log(payload, error=f"timeout: {exc}")
             raise OllamaTimeoutError(str(exc)) from exc
-        except requests.exceptions.ConnectionError as exc:
+        except requests.exceptions.RequestException as exc:
+            # ConnectionErrorのほか、応答の途中でOllamaが落ちたときのChunkedEncodingError等も含む。
             self._log(payload, error=f"connection_error: {exc}")
             raise OllamaConnectionError(str(exc)) from exc
 
@@ -91,8 +110,17 @@ class OllamaClient:
             self._log(payload, error=f"http_{response.status_code}", raw_response=response.text)
             raise OllamaHTTPError(response.status_code, response.text)
 
-        body = response.json()
-        raw_content = body.get("message", {}).get("content", "")
+        try:
+            body = response.json()
+        except ValueError as exc:
+            self._log(payload, error="protocol_error: body is not JSON", raw_response=response.text)
+            raise OllamaProtocolError("body is not JSON", response.text) from exc
+        message = body.get("message") if isinstance(body, dict) else None
+        raw_content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(raw_content, str):
+            reason = "message.content is missing or not a string"
+            self._log(payload, error=f"protocol_error: {reason}", raw_response=str(body)[:2000])
+            raise OllamaProtocolError(reason, str(body)[:2000])
 
         try:
             parsed = json.loads(raw_content)
