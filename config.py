@@ -85,3 +85,6 @@ LOG_FULL_REQUESTS = os.environ.get("HUGINN_LOG_FULL_REQUESTS", "0") == "1"
 # (num_ctxの約半分)の9割。context_budget.pyが送信前にこの範囲へ収める。
 _prompt_budget = os.environ.get("HUGINN_PROMPT_TOKEN_BUDGET")
 PROMPT_TOKEN_BUDGET = int(_prompt_budget) if _prompt_budget else None
+
+# R1: 取り込むJSONファイルの最大サイズ(バイト)。これを超える入力は読まずに拒否する。
+IMPORT_MAX_BYTES = int(os.environ.get("HUGINN_IMPORT_MAX_BYTES", str(5 * 1024 * 1024)))

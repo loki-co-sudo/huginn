@@ -21,6 +21,8 @@ _PRIVATE_KEY = re.compile(
 _ASSIGNMENT = re.compile(
     rf"(?i)\b([a-z0-9_.-]*?{_SECRET_WORDS})([\"']?\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s\"';,&)}}]+)"
 )
+# 文字列中の `--password VALUE` / `-token VALUE` 形式(空白区切り)。次が別のオプション(-で始まる)なら値ではない。
+_CLI_OPTION = re.compile(rf"(?i)((?<![\w-])--?[a-z0-9_-]*{_SECRET_WORDS})(\s+)(?!-)([^\s\"';,&)}}]+)")
 _BEARER = re.compile(r"(?i)\b(bearer|basic)(\s+)([A-Za-z0-9._~+/=-]{8,})")
 _URL_USERINFO = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^\s/:@]+:)([^\s/@]+)(@)", re.IGNORECASE)
 _KNOWN_TOKENS = [
@@ -42,6 +44,8 @@ def _redact_text_counted(text: str) -> tuple:
     text, n = _URL_USERINFO.subn(lambda m: m.group(1) + _mask("secret") + m.group(3), text)
     count += n
     text, n = _BEARER.subn(lambda m: m.group(1) + m.group(2) + _mask("token"), text)
+    count += n
+    text, n = _CLI_OPTION.subn(lambda m: m.group(1) + m.group(2) + _mask("secret"), text)
     count += n
     text, n = _ASSIGNMENT.subn(lambda m: m.group(1) + m.group(2) + _mask("secret"), text)
     count += n
@@ -110,3 +114,28 @@ def redact_tool_result(result):
     if not isinstance(result, (dict, list)):
         return result, 0
     return _walk(result, False)
+
+
+def redact_untrusted(value):
+    """利用者が与えたJSON(取り込み)用。未知のキーの下にも秘密が入り得るため、キーの許可リストに頼らず
+    全ての文字列にパターンのマスクを適用する。パターンは値の代入形式や既知のトークン形式だけに反応するので、
+    PID・boot ID・起動時刻・unit名などの識別子は変わらない。入力は変更しない。"""
+    if isinstance(value, dict):
+        out, total = {}, 0
+        for key, item in value.items():
+            if key == "cmdline" and isinstance(item, list):
+                out[key], n = _redact_argv(item)
+            else:
+                out[key], n = redact_untrusted(item)
+            total += n
+        return out, total
+    if isinstance(value, list):
+        out, total = [], 0
+        for item in value:
+            masked, n = redact_untrusted(item)
+            out.append(masked)
+            total += n
+        return out, total
+    if isinstance(value, str):
+        return _redact_text_counted(value)
+    return value, 0

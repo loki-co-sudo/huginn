@@ -172,3 +172,37 @@ def test_loop_masks_tool_results_once_before_the_model_and_evidence(tmp_path, mo
     assert "hunter2" not in json.dumps(result.evidence)
     assert result.evidence["tool-1"]["result"]["pid"] == 7788
     assert result.evidence["tool-1"]["result"]["cmdline"][-1] == "[REDACTED:secret]"
+
+
+# --- 利用者提供のJSON(取り込み): キーの許可リストに頼らず、全ての文字列をパターンで伏せる ---
+
+def test_untrusted_json_is_masked_under_unknown_keys_too():
+    data = {
+        "source": "ss -tunapH",
+        "connections": [{"pid": 7788, "start_time": "77880", "weird_field": "run --password hunter2", "note": "Authorization: Bearer abc.def-123_xyz"}],
+        "boot_id": "5f6e7d8c-1111-2222-3333-444455556666",
+        "nested": {"deep": ["token=ghp_" + "d" * 36]},
+    }
+    out, count = redaction.redact_untrusted(data)
+    blob = json.dumps(out)
+    for secret in ("hunter2", "abc.def-123_xyz", "ghp_" + "d" * 36):
+        assert secret not in blob
+    assert count == 3
+    assert out["connections"][0]["pid"] == 7788 and out["connections"][0]["start_time"] == "77880"
+    assert out["boot_id"] == data["boot_id"]  # 識別子は変わらない
+
+
+def test_untrusted_masking_does_not_mutate_the_input_and_passes_scalars():
+    data = {"a": ["password=x"]}
+    snapshot = copy.deepcopy(data)
+    redaction.redact_untrusted(data)
+    assert data == snapshot
+    assert redaction.redact_untrusted(5) == (5, 0)
+
+
+def test_space_separated_cli_options_in_free_text_are_masked():
+    out = redact_text("exec: mysql -u root --password hunter2 --host=db")
+    assert "hunter2" not in out and "--host=db" in out and "-u root" in out
+    assert redact_text("curl --token abc123456 --silent") == "curl --token [REDACTED:secret] --silent"
+    assert redact_text("tool --password --verbose") == "tool --password --verbose"  # 値ではなく別のオプション
+    assert redact_text(redact_text("x --password hunter2")) == redact_text("x --password hunter2")

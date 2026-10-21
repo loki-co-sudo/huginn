@@ -1,0 +1,63 @@
+"""R1: 保存済みの観測JSONをモデルなしで証拠として取り込む(IMPLEMENTATION_PLAN.md 第3節「重複インポート」)。
+
+取り込み専用でツールは実行しない。利用者提供のJSONなので、既知の形だけを受け付け、全ての文字列を
+パターンでマスクしてから保存する。同じworkspace・入力・parser_versionの再取り込みは重複として扱う。
+"""
+
+import json
+import os
+
+import config
+import redaction
+from models import canonical_hash
+
+PARSER_VERSION = "observation-import-1"
+_ALLOWED_TOP_LEVEL = frozenset({
+    "source", "capture", "collected_at", "connection_count_total", "connection_count_included",
+    "connections", "tool_results",
+})
+
+
+class ObservationImportError(ValueError):
+    """取り込めない入力(読めない・途中で切れた・過大・既知の形でない)。"""
+
+
+def load_observation_file(path: str) -> dict:
+    try:
+        size = os.path.getsize(path)
+    except OSError as exc:
+        raise ObservationImportError(f"cannot read {path}: {exc}") from exc
+    if size > config.IMPORT_MAX_BYTES:
+        raise ObservationImportError(f"{path} is {size} bytes; the limit is {config.IMPORT_MAX_BYTES}")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ObservationImportError(f"{path} is not valid JSON (truncated or damaged?): {exc}") from exc
+
+
+def _validate(data):
+    if not isinstance(data, dict):
+        raise ObservationImportError("an observation must be a JSON object")
+    unknown = set(data) - _ALLOWED_TOP_LEVEL
+    if unknown:
+        raise ObservationImportError(f"unknown fields: {sorted(unknown)}")
+    connections = data.get("connections", [])
+    if not isinstance(connections, list) or not all(isinstance(c, dict) for c in connections):
+        raise ObservationImportError("connections must be a list of objects")
+    tool_results = data.get("tool_results", [])
+    if not isinstance(tool_results, list) or not all(isinstance(t, dict) for t in tool_results):
+        raise ObservationImportError("tool_results must be a list of objects")
+
+
+def import_observation(store, case, data):
+    """観測を証拠として保存する。返り値は(証拠, 新規に作ったか)。"""
+    _validate(data)
+    masked, _ = redaction.redact_untrusted(data)
+    return store.import_observation(
+        case,
+        masked,
+        input_hash=canonical_hash(data),
+        parser_version=PARSER_VERSION,
+        redaction_version=redaction.REDACTION_VERSION,
+    )
