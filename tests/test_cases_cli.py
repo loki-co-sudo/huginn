@@ -213,3 +213,120 @@ def test_import_nmap_then_show_dedupe_and_errors(monkeypatch, capsys, tmp_path):
     assert code == 2 and "XML" in err
     code, _, err = run_cli(monkeypatch, capsys, "--case-import-nmap", str(bad))
     assert code == 2 and "--case" in err
+
+
+# --- ケースについての質問 ---
+
+def _ask_client(respond):
+    from ollama_client import ChatResult
+
+    class C:
+        model = "qwen3.5:4b"
+        num_ctx = None
+
+        def chat(self, system_prompt, user_prompt, format="json", timeout=None):
+            return ChatResult(parsed=respond(json.loads(user_prompt)), raw_content="x", model="m", total_duration_ns=0,
+                              load_duration_ns=0, prompt_eval_count=0, prompt_eval_duration_ns=0, eval_count=0,
+                              eval_duration_ns=0)
+
+    return C()
+
+
+def test_case_ask_prints_the_answer_with_its_evidence_and_saves_the_conversation(monkeypatch, capsys):
+    case_id = _new_case(monkeypatch, capsys)
+    run_cli(monkeypatch, capsys, "--case", case_id, "--case-import-nmap", "fixtures/nmap_sample.xml")
+
+    def respond(view):
+        ref = next(e["ref"] for e in view["evidence"] if e["source"] == "nmap_host" and e["content"]["state"] == "up")
+        return {"answer": "192.0.2.10ではsshが開いています。", "suggested_next_checks": ["80番の実体を確認する"],
+                "insufficient_evidence": False,
+                "claims": [{"statement": "sshが公開されている", "evidence_refs": [ref], "confidence": "medium"},
+                           {"statement": "根拠のない主張", "evidence_refs": ["E99"], "confidence": "low"}]}
+
+    monkeypatch.setattr(main, "OllamaClient", lambda: _ask_client(respond))
+    code, out, err = run_cli(monkeypatch, capsys, "--case-ask", case_id, "--question", "何が動いていますか？")
+    assert code == 0 and "192.0.2.10ではsshが開いています" in out
+    assert "根拠" in out and "採用しなかった主張: 1件" in out and "80番の実体を確認する" in out
+
+    _, shown, _ = run_cli(monkeypatch, capsys, "--case-show", case_id)
+    assert "## 会話" in shown and "何が動いていますか" in shown and "sshが公開されている" in shown
+    assert "根拠のない主張" not in shown.split("## 仮説（未確認）")[1].split("## ")[0]
+
+
+def test_case_ask_reports_a_down_model_explicitly(monkeypatch, capsys):
+    from ollama_client import OllamaConnectionError
+
+    case_id = _new_case(monkeypatch, capsys)
+
+    class Down:
+        model = "m"
+        num_ctx = None
+
+        def chat(self, *a, **k):
+            raise OllamaConnectionError("refused")
+
+    monkeypatch.setattr(main, "OllamaClient", lambda: Down())
+    code, out, err = run_cli(monkeypatch, capsys, "--case-ask", case_id, "--question", "質問")
+    assert code == 1 and "モデルに接続できません" in err and "質問は保存しました" in err
+
+
+def test_case_ask_needs_a_question_and_a_known_case(monkeypatch, capsys):
+    case_id = _new_case(monkeypatch, capsys)
+    code, _, err = run_cli(monkeypatch, capsys, "--case-ask", case_id)
+    assert code == 2 and "--question" in err
+    code, _, err = run_cli(monkeypatch, capsys, "--case-ask", "no-such-case", "--question", "q")
+    assert code == 2 and "見つかりません" in err
+
+
+# --- ケースなしの一般相談: DBに触れず、観測に基づかないことを明示する ---
+
+def _general_client(answer="ポートスキャンはTCP接続の確立可否で開閉を判定します。", caveats=()):
+    from ollama_client import ChatResult
+
+    class C:
+        model = "m"
+        num_ctx = None
+        seen = []
+
+        def chat(self, system_prompt, user_prompt, format="json", timeout=None):
+            C.seen.append(user_prompt)
+            return ChatResult(parsed={"answer": answer, "caveats": list(caveats)}, raw_content="x", model="m",
+                              total_duration_ns=0, load_duration_ns=0, prompt_eval_count=0,
+                              prompt_eval_duration_ns=0, eval_count=0, eval_duration_ns=0)
+
+    C.seen = []
+    return C
+
+
+def test_general_question_is_labelled_general_knowledge_and_never_touches_the_database(monkeypatch, capsys):
+    client = _general_client()
+    monkeypatch.setattr(main, "OllamaClient", lambda: client())
+    code, out, err = run_cli(monkeypatch, capsys, "--ask", "nmapのSYNスキャンとは？ password=hunter2")
+    assert code == 0 and "【一般知識】" in out and "観測に基づきません" in out
+    assert "TCP接続" in out
+    assert not os.path.exists(config.DB_PATH)
+    assert "hunter2" not in "".join(client.seen)  # 質問はマスクして送る
+
+
+def test_a_question_about_the_current_state_is_not_answered_from_general_knowledge(monkeypatch, capsys):
+    client = _general_client(answer="一般論です")
+    monkeypatch.setattr(main, "OllamaClient", lambda: client())
+    code, out, err = run_cli(monkeypatch, capsys, "--ask", "今このPCで開いているポートは？")
+    assert code == 0
+    assert "現在の端末の状態" in out and "観測していません" in out and "--case-ask" in out
+    assert not os.path.exists(config.DB_PATH)
+
+
+def test_general_question_reports_a_down_model(monkeypatch, capsys):
+    from ollama_client import OllamaConnectionError
+
+    class Down:
+        model = "m"
+        num_ctx = None
+
+        def chat(self, *a, **k):
+            raise OllamaConnectionError("refused")
+
+    monkeypatch.setattr(main, "OllamaClient", lambda: Down())
+    code, _, err = run_cli(monkeypatch, capsys, "--ask", "質問")
+    assert code == 1 and "モデルに接続できません" in err

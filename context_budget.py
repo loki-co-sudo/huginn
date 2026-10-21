@@ -93,3 +93,30 @@ def fit_observation(system_prompt: str, observation: dict, budget: int = None) -
         raise ContextOverflow(total(), budget)
     coverage["trimmed"] = True
     return view, coverage
+
+
+def fit_case_view(system_prompt: str, view: dict, budget: int = None) -> tuple:
+    """ケースについての質問用のビューを予算に収める。入力は変更しない。
+
+    省く順序: 履歴(古い順)→過去の主張(古い順)→証拠(古い順)。証拠は、元々あった場合は最低1件(最新)を残す。
+    収まらなければContextOverflow。残した証拠の参照名(E1...)はそのまま保つので、省かれた参照名は
+    モデルに見せていないことになる(呼び出し側がそれを根拠として受け付けない)。
+    """
+    budget = prompt_token_budget() if budget is None else budget
+    work = deepcopy(view)
+    coverage = {"trimmed": False, "history_dropped": 0, "claims_dropped": 0, "evidence_dropped": 0}
+    system_tokens = system_prompt_tokens(system_prompt)
+
+    def total():
+        return system_tokens + estimate_tokens(json.dumps(work, ensure_ascii=False))
+
+    for key, counter, keep in (("history", "history_dropped", 0), ("claims", "claims_dropped", 0),
+                               ("evidence", "evidence_dropped", 1 if view.get("evidence") else 0)):
+        items = work.get(key) or []
+        while total() > budget and len(items) > keep:
+            items.pop(0)
+            coverage[counter] += 1
+    if total() > budget:
+        raise ContextOverflow(total(), budget)
+    coverage["trimmed"] = bool(coverage["history_dropped"] or coverage["claims_dropped"] or coverage["evidence_dropped"])
+    return work, coverage

@@ -266,3 +266,34 @@ class ActionEvent(_Record):
             status=status,
             evidence_ids=list(evidence_ids or []),
         )
+
+
+MESSAGE_ROLES = ("user", "assistant")
+
+
+@dataclass
+class Message(_Record):
+    """ケースに紐づく会話の1発言。assistantの発言はモデルの文章であり、証拠ではない。"""
+
+    id: str
+    case_id: str
+    role: str
+    content: str
+    referenced_ids: list
+    created_at: float
+    meta: dict = field(default_factory=dict)
+
+    @classmethod
+    def create(cls, case_id, role, content, referenced_ids=None, meta=None, created_at=None):
+        _check(role, MESSAGE_ROLES, "Message.role")
+        if not content:
+            raise ModelError("Message.content is required")
+        return cls(
+            id=_new_id(),
+            case_id=case_id,
+            role=role,
+            content=content,
+            referenced_ids=list(referenced_ids or []),
+            created_at=time.time() if created_at is None else created_at,
+            meta=dict(meta or {}),
+        )

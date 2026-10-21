@@ -25,6 +25,7 @@ from observe import build_observation, collect_connections, parse_ss_output
 from ollama_client import OllamaClient, OllamaClientError
 from prompts import JUDGMENT_SYSTEM_PROMPT
 from redaction import REDACTION_VERSION
+from sessions import general_ask
 from storage import StorageError
 
 FIXTURE_PATH = "fixtures/sample_connections.txt"
@@ -182,6 +183,25 @@ def _run_loop(live: bool, case_id: str = None) -> int:
     return 1 if loop_result.stop_reason in ("error", "context_overflow") else 0
 
 
+def _run_general_ask(question: str) -> int:
+    result = general_ask(question, OllamaClient())
+    if result["status"] != "answered":
+        label = "モデルに接続できません" if result["status"] == "model_unavailable" else "モデルの応答が想定の形式ではありません"
+        print(f"[huginn] {label}: {result['error']}", file=sys.stderr)
+        return 1
+    print("【一般知識】この回答は観測に基づきません。この端末の状態については何も確認していません。")
+    if result["state_question"]:
+        print(
+            "\n※ 現在の端末の状態についての質問に見えます。この入口は端末を観測していません（観測していませんので、"
+            "状態については答えられません）。実機を調べるには `--live --loop --case <CASE_ID>`、"
+            "調べた証拠について尋ねるには `--case-ask <CASE_ID> --question ...` を使ってください。"
+        )
+    print(f"\n{result['answer']}")
+    for caveat in result["caveats"]:
+        print(f"\n注意: {caveat}")
+    return 0
+
+
 def _run_sudo_inspection(pid: int) -> int:
     if not sys.stdin.isatty():
         print(
@@ -255,13 +275,18 @@ def main():
     parser.add_argument("--case-export", metavar="CASE_ID", help="ケースをJSONで出力する")
     parser.add_argument("--case-import", metavar="FILE", help="観測JSONを証拠として取り込む(--caseが必要。モデル不要)")
     parser.add_argument("--case-import-nmap", metavar="FILE", help="保存済みのNmap XML(-oX)を証拠として取り込む(--caseが必要。実行はしない)")
+    parser.add_argument("--ask", metavar="TEXT", help="ケースなしの一般相談(一般知識で回答。観測せず、DBに触れない)")
+    parser.add_argument("--case-ask", metavar="CASE_ID", help="ケースの証拠について質問する(--questionが必要。回答は証拠の参照つき)")
+    parser.add_argument("--question", metavar="TEXT", help="--case-askの質問")
     parser.add_argument("--case-delete", metavar="CASE_ID", help="ケースと配下の証拠・主張を削除する")
     parser.add_argument("--purge-expired", action="store_true", help="保持期間を過ぎた証拠を削除する")
     args = parser.parse_args()
 
     if args.db:
         config.DB_PATH = args.db
-    case_exit = cases_cli.run_case_command(args)
+    if args.ask:
+        return _run_general_ask(args.ask)
+    case_exit = cases_cli.run_case_command(args, client_factory=lambda: OllamaClient())
     if case_exit is not None:
         return case_exit
 

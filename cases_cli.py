@@ -5,6 +5,7 @@ import sys
 
 import redaction
 from adapters.nmap_xml import NmapXmlAdapter
+from sessions import ask_case
 from importer import ObservationImportError, import_artifact_file, import_observation, load_observation_file
 from models import SCHEMA_VERSION
 from reporting import render_case
@@ -104,6 +105,40 @@ def import_nmap(store, case_id: str, path: str) -> int:
     return 0
 
 
+def ask(store, case_id: str, question: str, client) -> int:
+    case = _require_case(store, case_id)
+    if case is None:
+        return 2
+    result = ask_case(store, case, question, client)
+    if result.status != "answered":
+        messages = {
+            "model_unavailable": "モデルに接続できません",
+            "invalid_response": "モデルの応答が想定の形式ではありません",
+            "context_overflow": "ケースの内容が入力の上限に収まりません（HUGINN_NUM_CTXを上げるか、証拠を減らしてください）",
+        }
+        print(f"[huginn] {messages.get(result.status, result.status)}: {result.error}", file=sys.stderr)
+        print("[huginn] 質問は保存しました（回答は作っていません）", file=sys.stderr)
+        return 1
+    print(result.answer)
+    if result.insufficient_evidence:
+        print("\n※ 証拠だけでは質問に答えきれないと回答しています。")
+    ids = {v: k for k, v in result.references.items()}
+    for claim in result.claims:
+        refs = ", ".join(f"{ids.get(i, '?')}（証拠 {i[:8]}）" for i in claim.evidence_ids)
+        print(f"\n- [モデルの仮説・未確認] {claim.statement}\n  根拠: {refs}")
+    if result.rejected:
+        print(f"\n根拠が不適切で採用しなかった主張: {len(result.rejected)}件")
+        for item in result.rejected:
+            print(f"  - {item['statement']}（{item['reason']}）")
+    for check in result.suggested_next_checks:
+        print(f"\n次の確認案: {check}")
+    if result.coverage.get("trimmed"):
+        c = result.coverage
+        print(f"\n[入力の予算に収めるため省いたもの: 履歴{c['history_dropped']}件、過去の主張{c['claims_dropped']}件、"
+              f"証拠{c['evidence_dropped']}件]", file=sys.stderr)
+    return 0
+
+
 def delete_case(store, case_id: str) -> int:
     if _require_case(store, case_id) is None:
         return 2
@@ -118,13 +153,16 @@ def purge_expired(store) -> int:
     return 0
 
 
-def run_case_command(args) -> int:
+def run_case_command(args, client_factory=None) -> int:
     """case系のフラグがあれば実行して終了コードを返す。無ければNone。"""
     if not (args.case_new or args.case_list or args.case_show or args.case_export
-            or args.case_import or args.case_import_nmap or args.case_delete or args.purge_expired):
+            or args.case_import or args.case_import_nmap or args.case_ask or args.case_delete
+            or args.purge_expired):
         return None
     if (args.case_import or args.case_import_nmap) and not args.case:
         return _fail("--case-import / --case-import-nmap には --case CASE_ID が必要です")
+    if args.case_ask and not args.question:
+        return _fail("--case-ask には --question TEXT が必要です")
     try:
         store = open_store()
     except StorageError as exc:
@@ -143,6 +181,8 @@ def run_case_command(args) -> int:
             return import_file(store, args.case, args.case_import)
         if args.case_import_nmap:
             return import_nmap(store, args.case, args.case_import_nmap)
+        if args.case_ask:
+            return ask(store, args.case_ask, args.question, client_factory())
         if args.case_delete:
             return delete_case(store, args.case_delete)
         return purge_expired(store)

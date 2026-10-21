@@ -95,3 +95,8 @@ NMAP_MAX_ELEMENTS = int(os.environ.get("HUGINN_NMAP_MAX_ELEMENTS", "50000"))
 
 # R1: 取り込むJSONファイルの最大サイズ(バイト)。これを超える入力は読まずに拒否する。
 IMPORT_MAX_BYTES = int(os.environ.get("HUGINN_IMPORT_MAX_BYTES", str(5 * 1024 * 1024)))
+
+# R2: ケースについての質問で、1つの証拠をプロンプトに入れるときの最大文字数。超える分は先頭だけを渡し、
+# 短縮したことを示す。履歴として送る直近の発言数。
+CASE_EVIDENCE_MAX_CHARS = int(os.environ.get("HUGINN_CASE_EVIDENCE_MAX_CHARS", "1500"))
+CASE_HISTORY_MESSAGES = int(os.environ.get("HUGINN_CASE_HISTORY_MESSAGES", "10"))

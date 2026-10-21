@@ -21,6 +21,7 @@ from models import (
     Case,
     Claim,
     Evidence,
+    Message,
     Run,
     Workspace,
     canonical_hash,
@@ -429,6 +430,23 @@ class Store:
                         parser_version=row["parser_version"], redaction_version=row["redaction_version"],
                         coverage=json.loads(row["coverage"]), target_id=row["target_id"],
                         target=json.loads(row["target"]) if row["target"] else None)
+
+    def add_message(self, message: Message) -> Message:
+        with self._tx() as con:
+            con.execute(
+                "INSERT INTO messages(id, case_id, role, content, referenced_ids, meta, created_at)"
+                " VALUES (?,?,?,?,?,?,?)",
+                (message.id, message.case_id, message.role, message.content,
+                 _dumps(message.referenced_ids), _dumps(message.meta), message.created_at),
+            )
+        return message
+
+    def list_messages(self, case_id):
+        rows = self._con.execute(
+            "SELECT * FROM messages WHERE case_id = ? ORDER BY created_at, rowid", (case_id,))
+        return [Message(id=r["id"], case_id=r["case_id"], role=r["role"], content=r["content"],
+                        referenced_ids=json.loads(r["referenced_ids"]), created_at=r["created_at"],
+                        meta=json.loads(r["meta"])) for r in rows]
 
     def list_claims(self, case_id):
         claims = []

@@ -94,3 +94,41 @@ JUDGMENT_SCHEMA = {
     "required": ["hypotheses", "recommended_actions", "next_action"],
     "additionalProperties": False,
 }
+
+# R2: ケースについての質問への回答。根拠は、プロンプトで示した証拠の参照名(E1, E2, ...)で挙げさせ、
+# コントローラーが検証する(示していない参照を含む主張は採用しない)。
+ASK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "answer": {"type": "string", "description": "質問への回答。証拠から言えることと推測を分けて書く。"},
+        "claims": {
+            "type": "array",
+            "description": "回答の中の主張。それぞれ根拠とする証拠の参照名を1つ以上挙げる。",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "statement": {"type": "string"},
+                    "evidence_refs": {"type": "array", "items": {"type": "string"}},
+                    "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
+                },
+                "required": ["statement", "evidence_refs", "confidence"],
+                "additionalProperties": False,
+            },
+        },
+        "suggested_next_checks": {"type": "array", "items": {"type": "string"}},
+        "insufficient_evidence": {"type": "boolean", "description": "証拠だけでは質問に答えられないときtrue。"},
+    },
+    "required": ["answer", "claims", "suggested_next_checks", "insufficient_evidence"],
+    "additionalProperties": False,
+}
+
+# R2: ケースなしの一般相談。観測に基づかない一般知識の回答。
+GENERAL_ASK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "answer": {"type": "string"},
+        "caveats": {"type": "array", "items": {"type": "string"}, "description": "回答の限界や、確認が必要な前提。"},
+    },
+    "required": ["answer", "caveats"],
+    "additionalProperties": False,
+}

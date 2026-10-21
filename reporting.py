@@ -135,6 +135,24 @@ def render_case(store, case_id: str) -> str:
         checks.append(f"- 取得できなかった項目が{len(failed)}件あります。原因（権限・コマンド・時間）を解消して再取得してください。")
     section("次の確認（状態から機械的に導いた項目。モデルの提案ではありません）", checks)
 
+    evidence_ids = {e.id for e in evidence}
+    conversation = []
+    for message in store.list_messages(case_id):
+        who = "利用者" if message.role == "user" else "Huginn（モデル。証拠ではない）"
+        line = f"- [{who} {_time(message.created_at)}] {message.content}"
+        if message.role == "assistant":
+            refs = [(_short(i) if i in evidence_ids else f"{_short(i)}(削除済み)") for i in message.referenced_ids]
+            line += f"\n    根拠の証拠: {', '.join(refs) if refs else 'なし'}"
+            rejected = message.meta.get("rejected_claims", 0)
+            if rejected:
+                line += f"\n    根拠が不適切で採用しなかった主張: {rejected}件"
+            if message.meta.get("insufficient_evidence"):
+                line += "\n    証拠が不足していると回答"
+            for check in message.meta.get("suggested_next_checks", []):
+                line += f"\n    次の確認案: {check}"
+        conversation.append(line)
+    section("会話", conversation)
+
     section("証拠一覧", [
         f"- {_short(e.id)}　{e.source}　{e.status}　{_time(e.observed_at)}　hash:{e.content_hash[:8]}　マスク:{e.redaction_version}"
         for e in evidence
