@@ -219,6 +219,51 @@ class Store:
             )
         return evidence, True
 
+    def import_evidence_set(self, case, drafts, input_hash, parser_version, redaction_version):
+        """外部ツールの出力から作った複数の証拠を、1つの取り込み(Run)として保存する。重複判定は
+        import_observationと同じ(workspace・入力ハッシュ・parser_version)。返り値は(証拠のリスト, 新規か)。"""
+        if not drafts:
+            raise StorageError("nothing to import")
+        with self._tx() as con:
+            row = con.execute(
+                "SELECT evidence_id FROM imports WHERE workspace_id = ? AND input_hash = ? AND parser_version = ?",
+                (case.workspace_id, input_hash, parser_version),
+            ).fetchone()
+            if row is not None and row["evidence_id"] is not None:
+                first = con.execute("SELECT run_id FROM evidence WHERE id = ?", (row["evidence_id"],)).fetchone()
+                if first is not None:
+                    rows = con.execute(
+                        "SELECT * FROM evidence WHERE run_id = ? ORDER BY rowid", (first["run_id"],)).fetchall()
+                    return [self._evidence(r) for r in rows], False
+            if row is not None:
+                con.execute(
+                    "DELETE FROM imports WHERE workspace_id = ? AND input_hash = ? AND parser_version = ?",
+                    (case.workspace_id, input_hash, parser_version),
+                )
+            run = Run.create(case.id, "import", "import-1", current_owner(), status="completed")
+            run.ended_at, run.stop_reason = run.started_at, "imported"
+            con.execute(
+                "INSERT INTO runs(id, case_id, status, model, config_version, started_at, ended_at, stop_reason, owner)"
+                " VALUES (?,?,?,?,?,?,?,?,?)",
+                (run.id, run.case_id, run.status, run.model, run.config_version, run.started_at,
+                 run.ended_at, run.stop_reason, _dumps(run.owner)),
+            )
+            stored = []
+            for draft in drafts:
+                evidence = Evidence.create(
+                    run_id=run.id, source=draft.source, status=draft.status, content=draft.content,
+                    parser_version=parser_version, redaction_version=redaction_version,
+                    coverage=draft.coverage, target=draft.target,
+                )
+                self._insert_evidence(con, evidence)
+                stored.append(evidence)
+            con.execute(
+                "INSERT INTO imports(id, workspace_id, input_hash, parser_version, case_id, imported_at, evidence_id)"
+                " VALUES (?,?,?,?,?,?,?)",
+                (str(uuid.uuid4()), case.workspace_id, input_hash, parser_version, case.id, time.time(), stored[0].id),
+            )
+        return stored, True
+
     def create_case(self, workspace_id, objective, target_scope) -> Case:
         case = Case.create(workspace_id, objective, target_scope)
         with self._tx() as con:

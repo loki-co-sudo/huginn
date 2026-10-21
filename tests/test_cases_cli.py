@@ -194,3 +194,22 @@ def test_one_shot_analysis_that_cannot_fit_never_calls_the_model(monkeypatch, ca
     monkeypatch.setattr(main, "OllamaClient", lambda: client)
     code, _, err = run_cli(monkeypatch, capsys)
     assert code == 1 and client.calls == 0 and "context_overflow" in err
+
+
+# --- Nmap XMLの取り込み ---
+
+def test_import_nmap_then_show_dedupe_and_errors(monkeypatch, capsys, tmp_path):
+    case_id = _new_case(monkeypatch, capsys)
+    code, out, _ = run_cli(monkeypatch, capsys, "--case", case_id, "--case-import-nmap", "fixtures/nmap_sample.xml")
+    assert code == 0 and "取り込みました" in out and "3件" in out
+    code, out, _ = run_cli(monkeypatch, capsys, "--case", case_id, "--case-import-nmap", "fixtures/nmap_sample.xml")
+    assert code == 0 and "重複" in out
+    _, shown, _ = run_cli(monkeypatch, capsys, "--case-show", case_id)
+    assert "192.0.2.10" in shown and "80/tcp http(推定)" in shown and "hunter2" not in shown
+
+    bad = tmp_path / "cut.xml"
+    bad.write_bytes(open("fixtures/nmap_sample.xml", "rb").read()[:300])
+    code, _, err = run_cli(monkeypatch, capsys, "--case", case_id, "--case-import-nmap", str(bad))
+    assert code == 2 and "XML" in err
+    code, _, err = run_cli(monkeypatch, capsys, "--case-import-nmap", str(bad))
+    assert code == 2 and "--case" in err

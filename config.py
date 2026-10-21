@@ -90,5 +90,8 @@ LOG_FULL_REQUESTS = os.environ.get("HUGINN_LOG_FULL_REQUESTS", "0") == "1"
 _prompt_budget = os.environ.get("HUGINN_PROMPT_TOKEN_BUDGET")
 PROMPT_TOKEN_BUDGET = int(_prompt_budget) if _prompt_budget else None
 
+# R2: Nmap XMLの最大要素数。超えたら途中で解析を止めて拒否する。
+NMAP_MAX_ELEMENTS = int(os.environ.get("HUGINN_NMAP_MAX_ELEMENTS", "50000"))
+
 # R1: 取り込むJSONファイルの最大サイズ(バイト)。これを超える入力は読まずに拒否する。
 IMPORT_MAX_BYTES = int(os.environ.get("HUGINN_IMPORT_MAX_BYTES", str(5 * 1024 * 1024)))

@@ -24,8 +24,36 @@ def _short(identifier) -> str:
     return (identifier or "")[:8]
 
 
+def _nmap_summary(evidence, content) -> str:
+    if evidence.source == "nmap_scan":
+        parts = [f"nmap {content.get('scanner_version')}", f"終了={content.get('exit')}",
+                 f"稼働{content.get('hosts_up')}/{content.get('hosts_total')}台"]
+        if not content.get("complete"):
+            parts.append("完了の印(runstats)が無い")
+        if content.get("errormsg"):
+            parts.append(f"エラー: {content['errormsg']}")
+        return ", ".join(parts)
+    ports = []
+    for port in content.get("ports", []):
+        if port.get("state") != "open":
+            continue
+        service = port.get("service") or {}
+        label = service.get("name") or "?"
+        label += "(推定)" if service.get("estimated") else "(検出)"
+        ports.append(f"{port.get('port')}/{port.get('protocol')} {label}")
+    text = f"{content.get('address')} {content.get('state')}"
+    if ports:
+        text += "、開放: " + ", ".join(ports)
+    return text + "（サービス名はツールの報告で、開放ポートは脆弱性の判定ではない）"
+
+
 def _summary(evidence) -> str:
     content = evidence.content if isinstance(evidence.content, dict) else {}
+    if evidence.source in ("nmap_scan", "nmap_host"):
+        base = _nmap_summary(evidence, content)
+        if evidence.coverage.get("truncated"):
+            base += "、一部のみ（スキャンが完了していない可能性）"
+        return base
     parts = []
     for key in ("pid", "comm", "service_name", "source", "command", "line_count", "count", "total_count"):
         if key in content:

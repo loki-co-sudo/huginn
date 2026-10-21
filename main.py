@@ -254,6 +254,7 @@ def main():
     parser.add_argument("--case-show", metavar="CASE_ID", help="ケースを日本語で表示する(モデル不要)")
     parser.add_argument("--case-export", metavar="CASE_ID", help="ケースをJSONで出力する")
     parser.add_argument("--case-import", metavar="FILE", help="観測JSONを証拠として取り込む(--caseが必要。モデル不要)")
+    parser.add_argument("--case-import-nmap", metavar="FILE", help="保存済みのNmap XML(-oX)を証拠として取り込む(--caseが必要。実行はしない)")
     parser.add_argument("--case-delete", metavar="CASE_ID", help="ケースと配下の証拠・主張を削除する")
     parser.add_argument("--purge-expired", action="store_true", help="保持期間を過ぎた証拠を削除する")
     args = parser.parse_args()

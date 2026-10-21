@@ -4,7 +4,8 @@ import json
 import sys
 
 import redaction
-from importer import ObservationImportError, import_observation, load_observation_file
+from adapters.nmap_xml import NmapXmlAdapter
+from importer import ObservationImportError, import_artifact_file, import_observation, load_observation_file
 from models import SCHEMA_VERSION
 from reporting import render_case
 from storage import Store, StorageError
@@ -86,6 +87,23 @@ def import_file(store, case_id: str, path: str) -> int:
     return 0
 
 
+def import_nmap(store, case_id: str, path: str) -> int:
+    case = _require_case(store, case_id)
+    if case is None:
+        return 2
+    try:
+        evidence, created = import_artifact_file(store, case, NmapXmlAdapter(), path)
+    except ObservationImportError as exc:
+        return _fail(f"取り込めません: {exc}")
+    if created:
+        incomplete = any(e.coverage.get("truncated") for e in evidence)
+        note = "（スキャンが完了していない可能性があり、一部のみとして保存）" if incomplete else ""
+        print(f"取り込みました: Nmapの証拠{len(evidence)}件{note}")
+    else:
+        print(f"重複のため取り込みませんでした: 既存の証拠{len(evidence)}件")
+    return 0
+
+
 def delete_case(store, case_id: str) -> int:
     if _require_case(store, case_id) is None:
         return 2
@@ -103,10 +121,10 @@ def purge_expired(store) -> int:
 def run_case_command(args) -> int:
     """case系のフラグがあれば実行して終了コードを返す。無ければNone。"""
     if not (args.case_new or args.case_list or args.case_show or args.case_export
-            or args.case_import or args.case_delete or args.purge_expired):
+            or args.case_import or args.case_import_nmap or args.case_delete or args.purge_expired):
         return None
-    if args.case_import and not args.case:
-        return _fail("--case-import には --case CASE_ID が必要です")
+    if (args.case_import or args.case_import_nmap) and not args.case:
+        return _fail("--case-import / --case-import-nmap には --case CASE_ID が必要です")
     try:
         store = open_store()
     except StorageError as exc:
@@ -123,6 +141,8 @@ def run_case_command(args) -> int:
             return export_case(store, args.case_export)
         if args.case_import:
             return import_file(store, args.case, args.case_import)
+        if args.case_import_nmap:
+            return import_nmap(store, args.case, args.case_import_nmap)
         if args.case_delete:
             return delete_case(store, args.case_delete)
         return purge_expired(store)
