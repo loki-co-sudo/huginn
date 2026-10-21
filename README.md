@@ -35,6 +35,12 @@ python3 -m venv .venv
 
 `inspect_process`が自動で調査できるのは、同じ実行中の端末で取得したライブ接続、`list_processes`、または`inspect_service`から台帳に登録されたPIDだけです。台帳は取得元、PID、Linuxのboot ID、`/proc/<pid>/stat`の起動時刻を組み合わせます。実行直前と取得後にも照合し、消滅・PID再利用・再起動・識別情報の競合では`target_changed`または拒否となり、詳細は返しません。保存済みfixtureのPIDは現在の実機PIDへの許可に使いません。手動の`--inspect-pid`と確認付きの`--inspect-pid-sudo`は人間が直接指定する別経路で、この台帳照合の対象外です。
 
+`--loop`は調査全体で1つの期限（`HUGINN_LOOP_TIMEOUT_SEC`、既定600秒）を持ちます。モデル呼び出しには残り時間が要求のタイムアウトとして渡され、ローカルのサブプロセス（`journalctl`・`systemctl`）も残り時間を超えません。残り時間が必要時間（モデル`HUGINN_MODEL_CALL_MIN_SEC`、既定30秒／ツール`HUGINN_TOOL_CALL_MIN_SEC`、既定5秒）に満たない操作は開始せず、`stop_reason`は`timeout`、出力の`skipped_operation`に開始しなかった操作・残り時間・必要時間を示します。取得済みの判断と証拠は返します。ただしHTTP要求の時間制限はソケット操作ごとで、期限を数秒超えることがあります。
+
+停止理由は`max_steps`・`timeout`・`no_action`・`rejected`・`approval_required`・`error`・`interrupted`です。`error`にはOllama停止・接続断・不正応答、スキーマ違反、ツールの想定外例外が含まれ、`steps`に原因が残ります。ツールの想定外例外は`tool_error`として証拠に残し、実行済みとは扱いません。`journalctl`・`systemctl`が無い場合は`command_not_found`を返します。Ctrl+Cで中断すると`interrupted`となり、中断した操作は`steps`の`interrupted`にだけ記録され、結果は証拠に入りません。終了コードは`error`が1、`interrupted`が130、それ以外は0です（`timeout`は部分結果を返すため0）。
+
+1回のツール結果は文脈予算を超えないよう上限があります（`HUGINN_TOOL_OUTPUT_MAX_ITEMS`40件、`HUGINN_TOOL_OUTPUT_MAX_CHARS`3000文字、`HUGINN_TOOL_OUTPUT_MAX_LINE_CHARS`300文字）。超えた結果には`truncated: true`と`omitted_count`が付きます。`list_processes`は起動が新しい順に上限まで返し（`order: newest_first`）、一覧に載らなかったPIDは台帳にも入らず調査できません。`read_logs`は新しい行を残します。
+
 JSONを標準出力、進捗を標準エラーに出力します。既定の`logs/`にはモデル要求・応答やツール結果が保存されます。現状は秘密情報の自動マスクと保存期間管理が未実装のため、ログの共有前に内容を確認してください。保存先は`HUGINN_LOG_DIR`で変更できます。
 
 ## 検証と設計
