@@ -330,3 +330,18 @@ def test_general_question_reports_a_down_model(monkeypatch, capsys):
     monkeypatch.setattr(main, "OllamaClient", lambda: Down())
     code, _, err = run_cli(monkeypatch, capsys, "--ask", "質問")
     assert code == 1 and "モデルに接続できません" in err
+
+
+def test_the_cli_says_the_question_is_too_long_for_a_general_ask(monkeypatch, capsys):
+    from ollama_client import OllamaPromptTooLongError
+
+    class TooLong:
+        model = "m"
+        num_ctx = None
+
+        def chat(self, *a, **k):
+            raise OllamaPromptTooLongError(9000, 5529)
+
+    monkeypatch.setattr(main, "OllamaClient", lambda: TooLong())
+    code, _, err = run_cli(monkeypatch, capsys, "--ask", "とても長い質問")
+    assert code == 1 and "長すぎ" in err and "接続できません" not in err

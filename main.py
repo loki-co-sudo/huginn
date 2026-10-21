@@ -186,7 +186,10 @@ def _run_loop(live: bool, case_id: str = None) -> int:
 def _run_general_ask(question: str) -> int:
     result = general_ask(question, OllamaClient())
     if result["status"] != "answered":
-        label = "モデルに接続できません" if result["status"] == "model_unavailable" else "モデルの応答が想定の形式ではありません"
+        label = {
+            "model_unavailable": "モデルに接続できません",
+            "context_overflow": "質問が長すぎて入力の上限に収まりません（短くするか、HUGINN_NUM_CTXを上げてください）",
+        }.get(result["status"], "モデルの応答が想定の形式ではありません")
         print(f"[huginn] {label}: {result['error']}", file=sys.stderr)
         return 1
     print("【一般知識】この回答は観測に基づきません。この端末の状態については何も確認していません。")

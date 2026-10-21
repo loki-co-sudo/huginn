@@ -68,6 +68,7 @@ class Store:
     def __init__(self, path: str = None):
         self.path = path or config.DB_PATH
         self._con = None
+        self.last_purge = {"evidence": 0, "messages": 0}
 
     # --- 接続とマイグレーション ---
 
@@ -521,10 +522,22 @@ class Store:
             "SELECT id, kind, target_id, deleted_at FROM deletion_events ORDER BY deleted_at, id")]
 
     def purge_expired(self, now=None):
-        """ワークスペースの保持期間を過ぎた証拠を削除し、削除した証拠IDを返す。"""
+        """ワークスペースの保持期間を過ぎた証拠と会話を削除し、削除した証拠IDを返す。
+        会話(質問・回答)は証拠の要約を含み得る派生データなので、同じ保持期間に従って削除する(内容を含まない削除記録を残す)。
+        件数は`last_purge`に残す。主張(claims)は削除せず、裏付けを失ったものは失効にする。"""
         now = time.time() if now is None else now
         purged = []
+        purged_messages = 0
         with self._tx() as con:
+            old_messages = con.execute(
+                "SELECT m.id FROM messages m JOIN cases c ON c.id = m.case_id JOIN workspaces w ON w.id = c.workspace_id"
+                " WHERE m.created_at < ? - w.retention_days * ? ORDER BY m.created_at, m.rowid",
+                (now, _DAY_SEC),
+            ).fetchall()
+            for row in old_messages:
+                con.execute("DELETE FROM messages WHERE id = ?", (row["id"],))
+                self._record_deletion(con, "message", row["id"])
+                purged_messages += 1
             rows = con.execute(
                 "SELECT e.id FROM evidence e JOIN runs r ON r.id = e.run_id JOIN cases c ON c.id = r.case_id"
                 " JOIN workspaces w ON w.id = c.workspace_id"
@@ -534,4 +547,5 @@ class Store:
             for row in rows:
                 self._delete_evidence(con, row["id"])
                 purged.append(row["id"])
+        self.last_purge = {"evidence": len(purged), "messages": purged_messages}
         return purged

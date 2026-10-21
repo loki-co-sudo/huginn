@@ -329,3 +329,19 @@ def test_a_live_process_is_not_marked_interrupted_by_a_concurrent_recovery(store
     run = store.start_run(_case(store).id, "m", "c", __import__("storage").current_owner())  # このテスト自身=生きている
     assert store.recover_interrupted_runs() == []
     assert store.get_run(run.id).status == "running"
+
+
+def test_purge_also_removes_conversation_older_than_the_retention(store):
+    from models import Message
+
+    ws = store.ensure_default_workspace()
+    case = store.create_case(ws.id, "古い会話", {})
+    day = 86400
+    old = store.add_message(Message.create(case.id, "assistant", "古い回答（証拠の要約）", created_at=1000.0))
+    recent = store.add_message(Message.create(case.id, "user", "最近の質問", created_at=1000.0 + day * 100))
+    store.purge_expired(now=1000.0 + day * 100 + 1)  # 保持90日
+    assert [m.id for m in store.list_messages(case.id)] == [recent.id]
+    assert store.last_purge == {"evidence": 0, "messages": 1}
+    events = store.deletion_events()
+    assert [(e["kind"], e["target_id"]) for e in events] == [("message", old.id)]
+    assert set(events[0]) == {"id", "kind", "target_id", "deleted_at"}  # 内容は残さない

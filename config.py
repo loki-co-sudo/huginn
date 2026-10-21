@@ -10,7 +10,8 @@ MODEL = os.environ.get("HUGINN_MODEL", "qwen3.5:4b")
 # (処理約35 tok/s)+出力約500トークンで1回約230秒かかるため、余裕を見て600秒にしている。
 REQUEST_TIMEOUT = float(os.environ.get("HUGINN_REQUEST_TIMEOUT", "600"))
 
-# 2026-10-21に利用者の判断で4096から8192へ変更(HUGINN_CONCEPT.md §11の基本設定からの変更)。
+# 2026-10-21に利用者の判断で4096から8192へ変更(旧コンセプト文書の基本設定は4096。現行のHUGINN_CONCEPT.mdには
+# num_ctxの記述が無く、決定の記録はROADMAP.mdの「判断の記録 — num_ctxを8192にする」)。
 # 4096ではOllamaの入力上限が2050トークンで、指示文(約770)を除くと観測とツール結果に使える量が
 # 約900トークンしかなく、実走行が1〜2ステップで止まった。8192なら入力上限は6012トークン以上。
 NUM_CTX = int(os.environ.get("HUGINN_NUM_CTX", "8192"))

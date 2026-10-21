@@ -234,3 +234,31 @@ def test_message_validates_its_role_and_round_trips():
         Message.create(case_id="c", role="system", content="x")
     with pytest.raises(ModelError):
         Message.create(case_id="c", role="user", content="")
+
+
+# --- 長すぎる入力は「接続できない」ではなく、長すぎると報告する ---
+
+def test_an_over_long_general_question_is_reported_as_too_long_not_as_a_connection_failure():
+    from ollama_client import OllamaPromptTooLongError
+    from sessions import general_ask
+
+    class TooLong:
+        def chat(self, *a, **k):
+            raise OllamaPromptTooLongError(9000, 5529)
+
+    result = general_ask("ログ" * 5000, TooLong())
+    assert result["status"] == "context_overflow"
+    assert "9000" in result["error"] and "5529" in result["error"]
+
+
+def test_an_over_long_case_prompt_is_reported_as_overflow(store, case):
+    from ollama_client import OllamaPromptTooLongError
+
+    _local_evidence(store, case)
+
+    class TooLong:
+        def chat(self, *a, **k):
+            raise OllamaPromptTooLongError(9000, 5529)
+
+    result = ask_case(store, case, "質問", TooLong())
+    assert result.status == "context_overflow" and "5529" in result.error

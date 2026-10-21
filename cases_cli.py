@@ -148,8 +148,9 @@ def delete_case(store, case_id: str) -> int:
 
 
 def purge_expired(store) -> int:
-    purged = store.purge_expired()
-    print(f"保持期間を過ぎた証拠を{len(purged)}件削除しました")
+    store.purge_expired()
+    counts = store.last_purge
+    print(f"保持期間を過ぎた証拠を{counts['evidence']}件、会話を{counts['messages']}件削除しました")
     return 0
 
 

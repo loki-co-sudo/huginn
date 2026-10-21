@@ -16,7 +16,7 @@ import config
 import redaction
 from context_budget import ContextOverflow, fit_case_view, prompt_token_budget
 from models import Claim, Message
-from ollama_client import OllamaClientError
+from ollama_client import OllamaClientError, OllamaPromptTooLongError
 from prompts import ASK_SYSTEM_PROMPT, GENERAL_ASK_SYSTEM_PROMPT
 from schema import ASK_SCHEMA, GENERAL_ASK_SCHEMA
 
@@ -85,6 +85,10 @@ def ask_case(store, case, question: str, client) -> AskResult:
 
     try:
         chat = client.chat(ASK_SYSTEM_PROMPT, json.dumps(view, ensure_ascii=False), format=ASK_SCHEMA)
+    except OllamaPromptTooLongError as exc:
+        # 接続の失敗ではない。送る前の最後の砦が、入力の上限超えを検出した。
+        result.status, result.error = "context_overflow", str(exc)
+        return result
     except OllamaClientError as exc:
         result.status, result.error = "model_unavailable", str(exc)
         return result
@@ -146,6 +150,9 @@ def general_ask(question: str, client) -> dict:
     try:
         chat = client.chat(GENERAL_ASK_SYSTEM_PROMPT, user_prompt, format=GENERAL_ASK_SCHEMA)
         jsonschema.validate(instance=chat.parsed, schema=GENERAL_ASK_SCHEMA)
+    except OllamaPromptTooLongError as exc:
+        out.update(status="context_overflow", error=str(exc))
+        return out
     except OllamaClientError as exc:
         out.update(status="model_unavailable", error=str(exc))
         return out
