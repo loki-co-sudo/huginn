@@ -72,3 +72,9 @@ RAG_SNIPPET_CHARS = 300
 # ループ全体のcontext肥大化を防ぐための概算トークン予算(num_ctxの6割。JSON+日本語混在なので
 # 「文字数//3」を1トークンの粗い目安として使う)。超えたら古いtool_results/referenceから間引く。
 LOOP_TOKEN_BUDGET = int(NUM_CTX * 0.6)
+
+# R1: ケース・証拠の保存先(ローカルSQLite)。ログ(LOG_DIR)とは別に、利用者のデータとして
+# ホーム配下の専用ディレクトリ(0700)に置く。ファイルは0600で作成する。
+DB_PATH = os.environ.get(
+    "HUGINN_DB_PATH", os.path.join(os.path.expanduser("~"), ".local", "share", "huginn", "huginn.db")
+)

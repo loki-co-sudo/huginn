@@ -17,7 +17,8 @@ RUN_STATUSES = ("running", "completed", "interrupted", "error")
 ACTION_STATUSES = ("proposed", "validated", "started", "succeeded", "failed", "unknown")
 CASE_STATUSES = ("open", "closed")
 CLAIM_KINDS = ("observation", "hypothesis", "conclusion")
-CLAIM_VERIFICATION = ("unverified", "confirmed", "rejected")
+# invalidated: 唯一の裏付けとなる証拠が削除された主張(再検証できる根拠が残っていない)。
+CLAIM_VERIFICATION = ("unverified", "confirmed", "rejected", "invalidated")
 CLAIM_ORIGINS = ("model", "user", "system")
 
 DEFAULT_RETENTION_DAYS = 90
