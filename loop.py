@@ -19,7 +19,9 @@ from actions import (
     validate_next_action,
 )
 from analysis import AnalysisValidationError, judge
+from context_budget import ContextOverflow, fit_observation
 from ollama_client import OllamaClient, OllamaClientError
+from prompts import JUDGMENT_SYSTEM_PROMPT
 from redaction import redact_text, redact_tool_result
 from retrieve import retrieve
 
@@ -38,17 +40,6 @@ def _describe(exc: Exception) -> str:
     return f"{type(exc).__name__}: {str(exc)[:300]}"
 
 
-def _approx_tokens(observation: dict) -> int:
-    return len(json.dumps(observation, ensure_ascii=False)) // 3
-
-
-def _trim_observation(observation: dict, budget_tokens: int):
-    """context肥大化でOllamaが先頭(system prompt含む)を黙って切り捨てるのを防ぐため、
-    予算を超えたら古いtool_resultsから間引く(§13)。referenceはステップごとに置き換えるため対象外。"""
-    while _approx_tokens(observation) > budget_tokens and observation.get("tool_results"):
-        observation["tool_results"].pop(0)
-
-
 @dataclass
 class LoopResult:
     observation: dict
@@ -57,6 +48,8 @@ class LoopResult:
     final_judgment: dict = None
     evidence: dict = field(default_factory=dict)
     unanalyzed_evidence_ids: list = field(default_factory=list)
+    # モデルの入力に一部しか入らなかった証拠ID(入力の予算に収めるために接続一覧の末尾などを省いた場合)。
+    partial_evidence_ids: list = field(default_factory=list)
     # 残時間不足で開始しなかった操作 {"operation", "remaining_sec", "required_sec"}。stop_reason=="timeout"のときだけ入る。
     skipped_operation: dict = None
 
@@ -83,12 +76,15 @@ def run_loop(
         key: deepcopy(value) for key, value in observation.items()
         if key not in {"tool_results", "reference"}
     }
-    context_ids = []
+    # observation["tool_results"]と同じ並びの証拠ID。モデルに見せる量を減らしても記録は完全に残す。
+    tool_result_ids = []
     for index, entry in enumerate(observation["tool_results"], 1):
         evidence_id = f"input-tool-{index}"
-        context_ids.append(evidence_id)
+        tool_result_ids.append(evidence_id)
         loop_result.evidence[evidence_id] = deepcopy(entry)
     evaluated_ids = set()
+    initial_seen_whole = False
+    initial_seen_partly = False
     deadline = _clock() + timeout_sec
 
     step_num = 0
@@ -107,9 +103,17 @@ def run_loop(
                 }
                 break
 
+            # Ollamaは長すぎる入力を黙って切り詰める(指示文の大半が失われる)ため、送る前に予算へ収める。
+            try:
+                view, coverage = fit_observation(JUDGMENT_SYSTEM_PROMPT, observation)
+            except ContextOverflow as exc:
+                loop_result.steps.append({"step": step_num, "error": f"context_overflow: {exc}"})
+                loop_result.stop_reason = "context_overflow"
+                break
+
             in_flight = {"operation": "judge"}
             try:
-                judgment = judge(deepcopy(observation), client=client, timeout=remaining)
+                judgment = judge(view, client=client, timeout=remaining)
             except OllamaClientError as exc:
                 loop_result.steps.append({"step": step_num, "error": f"ollama_error: {exc}"})
                 loop_result.stop_reason = "error"
@@ -121,8 +125,15 @@ def run_loop(
 
             in_flight = None
             # Record successful model inputs, not a claim of semantic correctness.
-            judgment["evaluated_evidence_ids"] = ["initial", *context_ids]
+            kept = len(view["tool_results"])
+            shown_ids = tool_result_ids[len(tool_result_ids) - kept:] if kept else []
+            judgment["evaluated_evidence_ids"] = ["initial", *shown_ids]
+            judgment["input_coverage"] = coverage
             evaluated_ids.update(judgment["evaluated_evidence_ids"])
+            if coverage["connections_dropped"]:
+                initial_seen_partly = True
+            else:
+                initial_seen_whole = True
             loop_result.final_judgment = judgment
             step_record = {"step": step_num, "judgment": judgment}
 
@@ -187,7 +198,7 @@ def run_loop(
                 {"step": step_num, "action": validated["action"], "args": validated["args"], "result": result}
             )
             evidence_id = f"tool-{step_num}"
-            context_ids.append(evidence_id)
+            tool_result_ids.append(evidence_id)
             loop_result.evidence[evidence_id] = deepcopy(observation["tool_results"][-1])
             step_record["evidence_id"] = evidence_id
             validation_observation["tool_results"].append(
@@ -205,9 +216,6 @@ def run_loop(
             if tool_error is not None:
                 loop_result.stop_reason = "error"
                 break
-            _trim_observation(observation, config.LOOP_TOKEN_BUDGET)
-            retained = len(observation["tool_results"])
-            context_ids = context_ids[-retained:] if retained else []
     except KeyboardInterrupt:
         # 中断された操作は結果が無いので証拠にも「実行済み」にも入れず、中断された事実だけを残す。
         record = step_record if in_flight and in_flight["operation"] != "judge" and step_record else {"step": step_num}
@@ -219,6 +227,8 @@ def run_loop(
         loop_result.steps.append({"step": step_num, "error": f"unexpected_error: {_describe(exc)}"})
         loop_result.stop_reason = "error"
 
+    if initial_seen_partly and not initial_seen_whole:
+        loop_result.partial_evidence_ids = ["initial"]
     loop_result.unanalyzed_evidence_ids = [
         evidence_id for evidence_id in loop_result.evidence
         if evidence_id not in evaluated_ids

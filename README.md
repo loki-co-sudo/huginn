@@ -37,7 +37,9 @@ python3 -m venv .venv
 
 `--loop`は調査全体で1つの期限（`HUGINN_LOOP_TIMEOUT_SEC`、既定600秒）を持ちます。モデル呼び出しには残り時間が要求のタイムアウトとして渡され、ローカルのサブプロセス（`journalctl`・`systemctl`）も残り時間を超えません。残り時間が必要時間（モデル`HUGINN_MODEL_CALL_MIN_SEC`、既定30秒／ツール`HUGINN_TOOL_CALL_MIN_SEC`、既定5秒）に満たない操作は開始せず、`stop_reason`は`timeout`、出力の`skipped_operation`に開始しなかった操作・残り時間・必要時間を示します。取得済みの判断と証拠は返します。ただしHTTP要求の時間制限はソケット操作ごとで、期限を数秒超えることがあります。
 
-停止理由は`max_steps`・`timeout`・`no_action`・`rejected`・`approval_required`・`error`・`interrupted`です。`error`にはOllama停止・接続断・不正応答、スキーマ違反、ツールの想定外例外が含まれ、`steps`に原因が残ります。ツールの想定外例外は`tool_error`として証拠に残し、実行済みとは扱いません。`journalctl`・`systemctl`が無い場合は`command_not_found`を返します。Ctrl+Cで中断すると`interrupted`となり、中断した操作は`steps`の`interrupted`にだけ記録され、結果は証拠に入りません。終了コードは`error`が1、`interrupted`が130、それ以外は0です（`timeout`は部分結果を返すため0）。
+停止理由は`max_steps`・`timeout`・`no_action`・`rejected`・`approval_required`・`error`・`interrupted`・`context_overflow`です。`error`にはOllama停止・接続断・不正応答、スキーマ違反、ツールの想定外例外が含まれ、`steps`に原因が残ります。ツールの想定外例外は`tool_error`として証拠に残し、実行済みとは扱いません。`journalctl`・`systemctl`が無い場合は`command_not_found`を返します。Ctrl+Cで中断すると`interrupted`となり、中断した操作は`steps`の`interrupted`にだけ記録され、結果は証拠に入りません。終了コードは`error`と`context_overflow`が1、`interrupted`が130、それ以外は0です（`timeout`は部分結果を返すため0）。
+
+モデルに送るプロンプトは、送信前にOllamaの入力上限に収めます。Ollamaは入力が上限（`num_ctx`が4096なら2050トークン。`num_ctx`が8192では6012トークンが切り詰められず通ったため、実測2点から`num_ctx`−約2046と推定）を超えると、先頭の4トークンだけを残して黙って切り詰めるため、指示文の大半や最新のツール結果が失われます（2026-10-21にOllamaのログで確認）。そこで、指示文と観測の合計が`HUGINN_PROMPT_TOKEN_BUDGET`（未指定なら`num_ctx`−2048の9割。4096で1843、8192で5529）に収まるまで、`reference`、古いツール結果、接続一覧の末尾の順に省きます。最新のツール結果は省きません。何を省いたかは各判断の`input_coverage`に、初期観測が一部しか渡らなかった場合は出力の`partial_evidence_ids`と標準エラーに示します。記録（`evidence`）は常に完全です。指示文と最新のツール結果だけでも収まらなければ、モデルを呼ばずに`context_overflow`で止まります。トークン数は事前に取得できないため、実測に対して多めになる概算を使います。収まる量は`HUGINN_NUM_CTX`で決まります。
 
 1回のツール結果は文脈予算を超えないよう上限があります（`HUGINN_TOOL_OUTPUT_MAX_ITEMS`40件、`HUGINN_TOOL_OUTPUT_MAX_CHARS`3000文字、`HUGINN_TOOL_OUTPUT_MAX_LINE_CHARS`300文字）。超えた結果には`truncated: true`と`omitted_count`が付きます。`list_processes`は起動が新しい順に上限まで返し（`order: newest_first`）、一覧に載らなかったPIDは台帳にも入らず調査できません。`read_logs`は新しい行を残します。
 

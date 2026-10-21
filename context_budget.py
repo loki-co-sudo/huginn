@@ -1,0 +1,93 @@
+"""モデルに送るプロンプトがOllamaの入力上限に収まるようにする(予算管理)。
+
+Ollamaは入力が上限(num_ctx 4096で2050トークン)を超えると、先頭4トークンだけを残して黙って切り詰める
+(2026-10-21にjournalの`truncating input prompt limit=2050`で確認)。切り詰められた入力では指示文の大半と
+最新のツール結果が失われるため、送る前に自分で収める。収まらなければ送らず、呼び出し側が明示的に停止する。
+
+トークン数はOllamaから事前に取得できず、`prompt_eval_count`は切り詰め後の値なので実行中の校正には使えない。
+実測値(散文とJSONで別々)に対して多めになる式を使う。
+"""
+
+import json
+import math
+from copy import deepcopy
+
+import config
+
+# Ollamaの入力上限は実測で num_ctx - 約2046(4096で2050。8192では6012トークンが切り詰められず通った)。
+# 出力などに確保される分とみて2048を引き、さらに9割以内に収める。実測は2点のみなので、式は経験則。
+_OLLAMA_RESERVED_TOKENS = 2048
+_SAFETY = 0.9
+
+
+class ContextOverflow(Exception):
+    """システムプロンプトと最新のツール結果だけでも予算に収まらず、プロンプトを作れない。"""
+
+    def __init__(self, required_tokens, budget_tokens):
+        self.required_tokens = required_tokens
+        self.budget_tokens = budget_tokens
+        super().__init__(
+            f"prompt needs about {required_tokens} tokens but at most {budget_tokens} fit; "
+            "raise HUGINN_NUM_CTX or shrink the observation"
+        )
+
+
+# 実測(2026-10-21、Ollamaのprompt_eval_count/journal): 観測のJSONは約1.93〜1.98文字/トークン、英語の指示文は約4.0
+# 文字/トークン(指示文3118文字=771トークン)。それぞれ数%〜十数%多めに見積もる。チャットテンプレート分の余裕も足す。
+_JSON_CHARS_PER_TOKEN = 1.8
+_PROSE_CHARS_PER_TOKEN = 3.5
+_TEMPLATE_OVERHEAD_TOKENS = 32
+
+
+def estimate_tokens(text: str, chars_per_token: float = _JSON_CHARS_PER_TOKEN) -> int:
+    """観測のJSONを想定した概算。ASCII以外(全角など)は1文字1トークン以上として数える(安全側)。"""
+    ascii_chars = sum(1 for c in text if c.isascii())
+    return math.ceil(ascii_chars / chars_per_token + (len(text) - ascii_chars))
+
+
+def system_prompt_tokens(system_prompt: str) -> int:
+    """英語の指示文(散文)の概算にテンプレート分を足した値。"""
+    return estimate_tokens(system_prompt, _PROSE_CHARS_PER_TOKEN) + _TEMPLATE_OVERHEAD_TOKENS
+
+
+def prompt_token_budget() -> int:
+    if config.PROMPT_TOKEN_BUDGET is not None:
+        return config.PROMPT_TOKEN_BUDGET
+    return max(0, int((config.NUM_CTX - _OLLAMA_RESERVED_TOKENS) * _SAFETY))
+
+
+def fit_observation(system_prompt: str, observation: dict, budget: int = None) -> tuple:
+    """予算に収まるobservationのコピーと、何を省いたか(coverage)を返す。入力は変更しない。
+
+    省く順序: reference → 古いツール結果(最新は残す) → 接続一覧の末尾。
+    収まらなければContextOverflow。証拠(evidence)そのものは呼び出し側が別に完全な形で保持する。
+    """
+    budget = prompt_token_budget() if budget is None else budget
+    view = deepcopy(observation)
+    coverage = {"trimmed": False, "reference_dropped": 0, "tool_results_dropped": [], "connections_dropped": 0}
+    system_tokens = system_prompt_tokens(system_prompt)
+
+    def total():
+        return system_tokens + estimate_tokens(json.dumps(view, ensure_ascii=False))
+
+    if total() <= budget:
+        return view, coverage
+
+    if view.get("reference"):
+        coverage["reference_dropped"] = len(view["reference"])
+        view["reference"] = []
+    tool_results = view.get("tool_results") or []
+    while total() > budget and len(tool_results) > 1:
+        dropped = tool_results.pop(0)
+        coverage["tool_results_dropped"].append(dropped.get("step"))
+    connections = view.get("connections")
+    if isinstance(connections, list):
+        original = len(connections)
+        while total() > budget and connections:
+            connections.pop()
+        coverage["connections_dropped"] = original - len(connections)
+
+    if total() > budget:
+        raise ContextOverflow(total(), budget)
+    coverage["trimmed"] = True
+    return view, coverage

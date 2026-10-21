@@ -84,6 +84,7 @@ def _run_loop(live: bool) -> int:
                 "final_judgment": loop_result.final_judgment,
                 "evidence": loop_result.evidence,
                 "unanalyzed_evidence_ids": loop_result.unanalyzed_evidence_ids,
+                "partial_evidence_ids": loop_result.partial_evidence_ids,
                 "skipped_operation": loop_result.skipped_operation,
             },
             ensure_ascii=False,
@@ -92,6 +93,12 @@ def _run_loop(live: bool) -> int:
     )
 
     print(f"[huginn] loop stopped: {loop_result.stop_reason} ({len(loop_result.steps)} step(s))", file=sys.stderr)
+    if loop_result.partial_evidence_ids:
+        print(
+            f"[huginn] 入力の予算に収めるため一部のみモデルに渡した証拠: {', '.join(loop_result.partial_evidence_ids)}"
+            "（記録は完全）",
+            file=sys.stderr,
+        )
     if loop_result.unanalyzed_evidence_ids:
         print(f"[huginn] 未分析の証拠: {', '.join(loop_result.unanalyzed_evidence_ids)}", file=sys.stderr)
     if loop_result.stop_reason == "approval_required":
@@ -107,7 +114,7 @@ def _run_loop(live: bool) -> int:
         )
     if loop_result.stop_reason == "interrupted":
         return 130  # SIGINT(Ctrl+C)の慣例
-    return 1 if loop_result.stop_reason == "error" else 0
+    return 1 if loop_result.stop_reason in ("error", "context_overflow") else 0
 
 
 def _run_sudo_inspection(pid: int) -> int:

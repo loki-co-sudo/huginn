@@ -29,7 +29,7 @@ LOOP_TIMEOUT_SEC = float(os.environ.get("HUGINN_LOOP_TIMEOUT_SEC", "600"))
 MODEL_CALL_MIN_SEC = float(os.environ.get("HUGINN_MODEL_CALL_MIN_SEC", "30"))
 TOOL_CALL_MIN_SEC = float(os.environ.get("HUGINN_TOOL_CALL_MIN_SEC", "5"))
 
-# R0-4: 1回のツール結果がモデルの文脈予算(LOOP_TOKEN_BUDGET)を単独で超えないための上限。
+# R0-4: 1回のツール結果がモデルのプロンプト予算(PROMPT_TOKEN_BUDGET)を単独で超えないための上限。
 # 実機ではlist_processesが400件超になり、全件を返すと最新の結果ごと文脈から落ちる。
 # 切り詰めた結果には truncated / omitted_count を付け、完全な結果と区別できるようにする。
 TOOL_OUTPUT_MAX_ITEMS = int(os.environ.get("HUGINN_TOOL_OUTPUT_MAX_ITEMS", "40"))
@@ -69,9 +69,7 @@ RAG_TOP_N = int(os.environ.get("HUGINN_RAG_TOP_N", "3"))
 # 1文書からLLMのcontextへ渡すsnippetの最大文字数。
 RAG_SNIPPET_CHARS = 300
 
-# ループ全体のcontext肥大化を防ぐための概算トークン予算(num_ctxの6割。JSON+日本語混在なので
-# 「文字数//3」を1トークンの粗い目安として使う)。超えたら古いtool_results/referenceから間引く。
-LOOP_TOKEN_BUDGET = int(NUM_CTX * 0.6)
+# (旧LOOP_TOKEN_BUDGETは廃止。プロンプトの上限はPROMPT_TOKEN_BUDGET/context_budget.pyで扱う。)
 
 # R1: ケース・証拠の保存先(ローカルSQLite)。ログ(LOG_DIR)とは別に、利用者のデータとして
 # ホーム配下の専用ディレクトリ(0700)に置く。ファイルは0600で作成する。
@@ -82,3 +80,8 @@ DB_PATH = os.environ.get(
 # R1: モデルへの要求・応答の全文をlogs/に書くか。秘密情報を含み得るため既定は無効(メタデータのみ記録)。
 # 有効にした場合も redaction.redact_text を通す。
 LOG_FULL_REQUESTS = os.environ.get("HUGINN_LOG_FULL_REQUESTS", "0") == "1"
+
+# R0-5: モデルに送るプロンプトの上限(トークン)。未指定ならOllamaが入力を黙って切り詰める上限
+# (num_ctxの約半分)の9割。context_budget.pyが送信前にこの範囲へ収める。
+_prompt_budget = os.environ.get("HUGINN_PROMPT_TOKEN_BUDGET")
+PROMPT_TOKEN_BUDGET = int(_prompt_budget) if _prompt_budget else None

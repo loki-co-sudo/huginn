@@ -4,7 +4,9 @@ from unittest.mock import patch
 import pytest
 
 import actions
+import context_budget
 import loop
+import prompts
 from ollama_client import ChatResult
 from retrieve import RetrievedDoc
 
@@ -228,58 +230,72 @@ def test_loop_skips_retrieval_when_no_hypotheses():
     assert result.observation["reference"] == []
 
 
-def test_loop_trims_oldest_tool_results_when_over_budget():
-    script = [
-        _judgment("inspect_process", 7788),
-        _judgment("inspect_process", 612),
-        _judgment("none"),
-    ]
-    client = ScriptedClient(script)
+def _budget_for_results(n, per_result_tokens=80):
+    """システムプロンプト+初期観測+ツール結果n件ぶんがちょうど収まるプロンプト予算(トークン)。"""
+    base = {**OBSERVATION, "tool_results": [], "reference": []}
+    return (
+        context_budget.system_prompt_tokens(prompts.JUDGMENT_SYSTEM_PROMPT)
+        + context_budget.estimate_tokens(json.dumps(base, ensure_ascii=False))
+        + per_result_tokens * n
+        + 10
+    )
 
-    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}), patch(
-        "loop.retrieve", return_value=[]
-    ):
-        result = loop.run_loop(OBSERVATION, client=client, max_steps=3, timeout_sec=600)
 
-    # budgetを極端に絞ったループも別途確認: tool_resultsは1件以下に間引かれるはず
-    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}), patch(
-        "loop.retrieve", return_value=[]
-    ), patch("config.LOOP_TOKEN_BUDGET", 1):
-        trimmed = loop.run_loop(OBSERVATION, client=ScriptedClient(script))
+def test_loop_trims_oldest_tool_results_when_over_budget(monkeypatch, tmp_path):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    script = [_judgment("inspect_process", 7788), _judgment("inspect_process", 612), _judgment("none")]
 
-    assert len(result.observation["tool_results"]) == 2
-    assert len(trimmed.observation["tool_results"]) <= 1
+    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}), patch("loop.retrieve", return_value=[]):
+        full = loop.run_loop(OBSERVATION, client=ScriptedClient(script), max_steps=3, timeout_sec=600)
+    monkeypatch.setattr("config.PROMPT_TOKEN_BUDGET", _budget_for_results(1))
+    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}), patch("loop.retrieve", return_value=[]):
+        trimmed = loop.run_loop(OBSERVATION, client=ScriptedClient(script), max_steps=3, timeout_sec=600)
+
+    # 予算が足りてもモデルに見せる量だけが変わり、記録(observation/evidence)は常に完全。
+    assert len(full.steps[2]["judgment"]["observation"]["tool_results"]) == 2
+    assert full.steps[2]["judgment"]["input_coverage"]["trimmed"] is False
+    assert len(trimmed.observation["tool_results"]) == 2
+    assert [r["step"] for r in trimmed.steps[2]["judgment"]["observation"]["tool_results"]] == [2]  # 最新は残る
+    assert trimmed.steps[2]["judgment"]["input_coverage"]["tool_results_dropped"] == [1]
+    assert {"tool-1", "tool-2"} <= set(trimmed.evidence)
 
 
 def test_loop_rejects_duplicate_after_context_trim(monkeypatch, tmp_path):
     monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
-    monkeypatch.setattr("config.LOOP_TOKEN_BUDGET", 1)
-    client = ScriptedClient([_judgment("inspect_process", 7788)] * 2)
+    monkeypatch.setattr("config.PROMPT_TOKEN_BUDGET", _budget_for_results(1))
+    client = ScriptedClient([
+        _judgment("inspect_process", 7788), _judgment("inspect_process", 612), _judgment("inspect_process", 7788),
+    ])
     with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}), patch(
         "loop.retrieve", return_value=[]
     ):
         result = loop.run_loop(OBSERVATION, client=client)
+    # 3回目のjudgmentにはtool-1(7788)がもう見えていないが、検証用の履歴で重複を拒否できる。
+    assert result.steps[2]["judgment"]["input_coverage"]["tool_results_dropped"] == [1]
     assert result.stop_reason == "rejected"
-    assert sum("executed" in step for step in result.steps) == 1
-    assert result.observation["tool_results"] == []
+    assert sum("executed" in step for step in result.steps) == 2
 
 
 def test_loop_preserves_service_target_after_context_trim(monkeypatch, tmp_path):
     monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
-    monkeypatch.setattr("config.LOOP_TOKEN_BUDGET", 1)
+    monkeypatch.setattr("config.PROMPT_TOKEN_BUDGET", _budget_for_results(1, per_result_tokens=120))
     client = ScriptedClient([
         _judgment_for("list_services"),
+        _judgment("inspect_process", 7788),
         _judgment_for("inspect_service", service_name="example.service"),
         _judgment_for("none"),
     ])
     handlers = {
         "list_services": lambda **_: {"status": "ok", "notable": [{"unit": "example.service"}]},
+        "inspect_process": _fake_inspect,
         "inspect_service": lambda service_name, **_: {"status": "ok"},
     }
     with patch.dict(loop.TOOL_HANDLERS, handlers), patch("loop.retrieve", return_value=[]):
         result = loop.run_loop(OBSERVATION, client=client)
+    # inspect_serviceを提案した時点で、list_servicesの結果は見えていない(削られている)。
+    assert result.steps[2]["judgment"]["input_coverage"]["tool_results_dropped"] == [1]
     assert result.stop_reason == "no_action"
-    assert result.steps[1]["executed"]["action"] == "inspect_service"
+    assert result.steps[2]["executed"]["action"] == "inspect_service"
 
 
 def test_loop_does_not_mutate_input_or_previous_judgments(monkeypatch, tmp_path):
@@ -297,8 +313,13 @@ def test_loop_does_not_mutate_input_or_previous_judgments(monkeypatch, tmp_path)
 
 def test_loop_inspects_listed_process_after_context_trim(monkeypatch, tmp_path):
     monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
-    monkeypatch.setattr("config.LOOP_TOKEN_BUDGET", 1)
-    script = [_judgment_for("list_processes"), _judgment("inspect_process", 999), _judgment("none")]
+    monkeypatch.setattr("config.PROMPT_TOKEN_BUDGET", _budget_for_results(1, per_result_tokens=120))
+    script = [
+        _judgment_for("list_processes"),
+        _judgment_for("read_logs", log_source="recent"),
+        _judgment("inspect_process", 999),
+        _judgment("none"),
+    ]
     calls = []
 
     def inspect(pid, expected_start_time, expected_boot_id, **_):
@@ -307,10 +328,12 @@ def test_loop_inspects_listed_process_after_context_trim(monkeypatch, tmp_path):
 
     handlers = {
         "list_processes": lambda **_: {"status": "ok", "boot_id": "test-boot", "processes": [{"pid": 999, "start_time": "123"}]},
+        "read_logs": lambda source, **_: {"status": "ok", "source": source, "line_count": 0, "lines": []},
         "inspect_process": inspect,
     }
-    with patch.dict(loop.TOOL_HANDLERS, handlers):
+    with patch.dict(loop.TOOL_HANDLERS, handlers), patch("loop.retrieve", return_value=[]):
         result = loop.run_loop(OBSERVATION, client=ScriptedClient(script))
+    assert result.steps[2]["judgment"]["input_coverage"]["tool_results_dropped"] == [1]  # 一覧はもう見えない
     assert result.stop_reason == "no_action"
     assert calls == [(999, "123", "test-boot")]
 
@@ -328,14 +351,17 @@ def test_last_tool_result_is_explicitly_unanalyzed(monkeypatch, tmp_path):
 
 def test_trimmed_evidence_is_not_marked_as_evaluated(monkeypatch, tmp_path):
     monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
-    monkeypatch.setattr("config.LOOP_TOKEN_BUDGET", 1)
-    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}):
-        result = loop.run_loop(OBSERVATION, client=ScriptedClient([
-            _judgment("inspect_process", 7788), _judgment("none")
-        ]))
-    assert result.final_judgment["evaluated_evidence_ids"] == ["initial"]
-    assert result.unanalyzed_evidence_ids == ["tool-1"]
-    assert "tool-1" in result.evidence
+    supplied = [
+        {"step": i, "action": "read_logs", "args": {"source": "recent"}, "result": {"status": "ok", "lines": ["x" * 60]}}
+        for i in (1, 2, 3)
+    ]
+    observation = {**OBSERVATION, "tool_results": supplied}
+    monkeypatch.setattr("config.PROMPT_TOKEN_BUDGET", _budget_for_results(1, per_result_tokens=100))
+    result = loop.run_loop(observation, client=ScriptedClient([_judgment("none")]))
+    # モデルの入力に入らなかった(削られた)証拠は評価済みにしない。最新だけが入る。
+    assert result.final_judgment["evaluated_evidence_ids"] == ["initial", "input-tool-3"]
+    assert result.unanalyzed_evidence_ids == ["input-tool-1", "input-tool-2"]
+    assert {"input-tool-1", "input-tool-2"} <= set(result.evidence)
 
 
 def test_successful_next_judgment_covers_tool_result(monkeypatch, tmp_path):
@@ -601,3 +627,68 @@ def test_cli_exits_130_on_interrupt_and_reports_skipped_operation(monkeypatch, t
     captured = capsys.readouterr()
     assert json.loads(captured.out)["skipped_operation"]["operation"] == "judge"
     assert "judge" in captured.err and "残り" in captured.err
+
+
+# --- R0-5: 送る前にプロンプトを予算内へ収める(Ollamaの黙った切り詰めを防ぐ) ---
+
+class RecordingClient(ScriptedClient):
+    def __init__(self, script):
+        super().__init__(script)
+        self.prompts = []
+
+    def chat(self, system_prompt, user_prompt, format="json", timeout=None):
+        self.prompts.append((system_prompt, user_prompt))
+        return super().chat(system_prompt, user_prompt, format=format)
+
+
+def test_every_prompt_sent_fits_the_budget(monkeypatch, tmp_path):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    budget = _budget_for_results(1)
+    monkeypatch.setattr("config.PROMPT_TOKEN_BUDGET", budget)
+    big = {**OBSERVATION, "connections": OBSERVATION["connections"] + [{"pid": 2000 + i, "start_time": str(i)} for i in range(200)]}
+    client = RecordingClient([_judgment("none")])
+    loop.run_loop(big, client=client)
+    system, user = client.prompts[0]
+    assert context_budget.system_prompt_tokens(system) + context_budget.estimate_tokens(user) <= budget
+
+
+def test_partial_input_is_reported_and_never_silent(monkeypatch, tmp_path):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    monkeypatch.setattr("config.PROMPT_TOKEN_BUDGET", _budget_for_results(1))
+    big = {**OBSERVATION, "connections": OBSERVATION["connections"] + [{"pid": 2000 + i, "start_time": str(i)} for i in range(200)]}
+    result = loop.run_loop(big, client=ScriptedClient([_judgment("none")]))
+    coverage = result.final_judgment["input_coverage"]
+    assert coverage["trimmed"] is True and coverage["connections_dropped"] > 0
+    assert result.partial_evidence_ids == ["initial"]  # 初期観測は一部しかモデルに渡っていない
+    assert len(result.evidence["initial"]["connections"]) == 202  # 記録は完全
+
+
+def test_complete_input_has_no_partial_evidence(monkeypatch, tmp_path):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    result = loop.run_loop(OBSERVATION, client=ScriptedClient([_judgment("none")]))
+    assert result.partial_evidence_ids == []
+    assert result.final_judgment["input_coverage"]["trimmed"] is False
+
+
+def test_loop_stops_without_calling_the_model_when_nothing_fits(monkeypatch, tmp_path):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    monkeypatch.setattr("config.PROMPT_TOKEN_BUDGET", 10)  # システムプロンプトすら入らない
+    client = ScriptedClient([_judgment("none")])
+    result = loop.run_loop(OBSERVATION, client=client)
+    assert client.calls == 0
+    assert result.stop_reason == "context_overflow"
+    assert result.steps[-1]["error"].startswith("context_overflow:")
+    assert result.unanalyzed_evidence_ids == ["initial"]
+    assert [r["stop_reason"] for r in _loop_log_records(tmp_path)] == ["context_overflow"]
+
+
+def test_overflow_after_a_tool_result_keeps_the_result_unanalyzed(monkeypatch, tmp_path):
+    monkeypatch.setattr("config.LOG_DIR", str(tmp_path))
+    monkeypatch.setattr("config.PROMPT_TOKEN_BUDGET", _budget_for_results(0) + 5)  # 初回は収まるが、ツール結果1件は収まらない
+    client = ScriptedClient([_judgment("inspect_process", 7788), _judgment("none")])
+    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": _fake_inspect}):
+        result = loop.run_loop(OBSERVATION, client=client)
+    assert client.calls == 1
+    assert result.stop_reason == "context_overflow"
+    assert result.unanalyzed_evidence_ids == ["tool-1"]
+    assert result.final_judgment["evaluated_evidence_ids"] == ["initial"]
