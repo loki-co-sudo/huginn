@@ -22,6 +22,8 @@ from analysis import AnalysisValidationError, judge
 from ollama_client import OllamaClient, OllamaClientError
 from retrieve import retrieve
 
+_clock = time.monotonic
+
 TOOL_HANDLERS = {
     "inspect_process": inspect_process,
     "list_processes": list_processes,
@@ -50,6 +52,8 @@ class LoopResult:
     final_judgment: dict = None
     evidence: dict = field(default_factory=dict)
     unanalyzed_evidence_ids: list = field(default_factory=list)
+    # 残時間不足で開始しなかった操作 {"operation", "remaining_sec", "required_sec"}。stop_reason=="timeout"のときだけ入る。
+    skipped_operation: dict = None
 
 
 def run_loop(
@@ -80,15 +84,21 @@ def run_loop(
         context_ids.append(evidence_id)
         loop_result.evidence[evidence_id] = deepcopy(entry)
     evaluated_ids = set()
-    start = time.monotonic()
+    deadline = _clock() + timeout_sec
 
     for step_num in range(1, max_steps + 1):
-        if time.monotonic() - start > timeout_sec:
+        remaining = deadline - _clock()
+        if remaining < config.MODEL_CALL_MIN_SEC:
             loop_result.stop_reason = "timeout"
+            loop_result.skipped_operation = {
+                "operation": "judge",
+                "remaining_sec": remaining,
+                "required_sec": config.MODEL_CALL_MIN_SEC,
+            }
             break
 
         try:
-            judgment = judge(deepcopy(observation), client=client)
+            judgment = judge(deepcopy(observation), client=client, timeout=remaining)
         except OllamaClientError as exc:
             loop_result.steps.append({"step": step_num, "error": f"ollama_error: {exc}"})
             loop_result.stop_reason = "error"
@@ -131,8 +141,20 @@ def run_loop(
             loop_result.stop_reason = "approval_required"
             break
 
+        remaining = deadline - _clock()
+        if remaining < config.TOOL_CALL_MIN_SEC:
+            step_record["skipped_action"] = validated
+            loop_result.steps.append(step_record)
+            loop_result.stop_reason = "timeout"
+            loop_result.skipped_operation = {
+                "operation": validated["action"],
+                "remaining_sec": remaining,
+                "required_sec": config.TOOL_CALL_MIN_SEC,
+            }
+            break
+
         handler = TOOL_HANDLERS[validated["action"]]
-        result = handler(**validated["args"])
+        result = handler(**validated["args"], deadline=deadline)
         observation["tool_results"].append(
             {"step": step_num, "action": validated["action"], "args": validated["args"], "result": result}
         )

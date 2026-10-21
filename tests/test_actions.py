@@ -380,3 +380,65 @@ def test_proc_reader_script_runs_standalone_on_self_pid():
     parsed = json.loads(completed.stdout)
     assert parsed["status"] == "ok"
     assert parsed["pid"] == os.getpid()
+
+
+# --- R0-4: 調査全体の期限(絶対時刻)を各サブプロセスの残時間に反映する ---
+
+def _clock_at(monkeypatch, now):
+    state = {"now": now}
+    monkeypatch.setattr("actions._clock", lambda: state["now"])
+    return state
+
+
+def _ok_completed(stdout=""):
+    fake = MagicMock()
+    fake.returncode = 0
+    fake.stdout = stdout
+    fake.stderr = ""
+    return fake
+
+
+def test_subprocess_timeout_is_clamped_to_the_remaining_deadline(monkeypatch, tmp_path):
+    monkeypatch.setattr("actions.config.LOG_DIR", str(tmp_path))
+    _clock_at(monkeypatch, 100.0)
+    with patch("actions.subprocess.run", return_value=_ok_completed("a\n")) as mock_run:
+        read_logs("recent", deadline=107.5)
+        assert mock_run.call_args.kwargs["timeout"] == 7.5
+        read_logs("recent", deadline=1000.0)
+        assert mock_run.call_args.kwargs["timeout"] == 15
+        read_logs("recent")
+        assert mock_run.call_args.kwargs["timeout"] == 15
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda d: read_logs("recent", deadline=d),
+        lambda d: list_services(deadline=d),
+        lambda d: inspect_service("ssh.service", deadline=d),
+    ],
+)
+def test_no_subprocess_starts_after_the_deadline(monkeypatch, tmp_path, call):
+    monkeypatch.setattr("actions.config.LOG_DIR", str(tmp_path))
+    _clock_at(monkeypatch, 100.0)
+    with patch("actions.subprocess.run") as mock_run:
+        result = call(100.0)
+    mock_run.assert_not_called()
+    assert result["status"] == "timeout"
+
+
+def test_inspect_service_second_call_shares_the_same_deadline(monkeypatch, tmp_path):
+    monkeypatch.setattr("actions.config.LOG_DIR", str(tmp_path))
+    state = _clock_at(monkeypatch, 100.0)
+    shown = _ok_completed("LoadState=loaded\nActiveState=active\nMainPID=612\nId=ssh.service\n")
+    timeouts = []
+
+    def fake_run(cmd, **kwargs):
+        timeouts.append(kwargs["timeout"])
+        state["now"] += 4.0  # 各呼び出しが4秒使う
+        return shown if len(timeouts) == 1 else _ok_completed("MainPID=612\n")
+
+    with patch("actions.subprocess.run", side_effect=fake_run):
+        inspect_service("ssh.service", deadline=106.0)
+
+    assert timeouts == [6.0, 2.0]  # 2回目は残り2秒しか使えない(各15秒ではない)

@@ -9,7 +9,7 @@ class FakeClient:
         self._parsed = parsed
         self.calls = []
 
-    def chat(self, system_prompt, user_prompt, format="json"):
+    def chat(self, system_prompt, user_prompt, format="json", timeout=None):
         self.calls.append({"system_prompt": system_prompt, "user_prompt": user_prompt, "format": format})
         raw = "<fake raw content>"
         return ChatResult(

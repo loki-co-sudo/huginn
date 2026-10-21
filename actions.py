@@ -14,6 +14,21 @@ from schema import ALLOWED_ACTION_NAMES, ALLOWED_LOG_SOURCES
 _PROC_READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_proc_reader.py")
 
 # journalctlの引数。ここに無いsourceは受理しない(任意コマンド実行・任意path読み取りを防ぐ)。
+_clock = time.monotonic
+
+
+def _run(cmd, default_timeout, deadline=None):
+    """調査全体の期限(time.monotonic基準の絶対時刻)を超えない範囲でsubprocessを実行する。
+    期限が来ていれば起動せずTimeoutExpiredにするので、呼び出し側の既存のtimeout処理がそのまま使える。"""
+    timeout = default_timeout
+    if deadline is not None:
+        remaining = deadline - _clock()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(cmd, 0)
+        timeout = min(default_timeout, remaining)
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+
+
 _JOURNALCTL_ARGS = {
     "recent": ["-n", "50"],
     "errors": ["-n", "50", "-p", "err"],
@@ -140,7 +155,9 @@ def validate_next_action(next_action: dict, observation: dict):
     raise ActionValidationError(f"no handler registered for allowlisted action '{action}'")
 
 
-def inspect_process(pid: int, expected_start_time: str = None, expected_boot_id: str = None) -> dict:
+def inspect_process(
+    pid: int, expected_start_time: str = None, expected_boot_id: str = None, deadline: float = None
+) -> dict:
     """/procを直接読む読み取り専用の調査。sudoは使わず、権限不足は事実として返す(§13)。"""
     if expected_start_time is not None and (
         read_boot_id() != expected_boot_id or read_start_time(pid) != expected_start_time
@@ -198,7 +215,7 @@ def inspect_process(pid: int, expected_start_time: str = None, expected_boot_id:
     return result
 
 
-def list_processes() -> dict:
+def list_processes(deadline: float = None) -> dict:
     """/procを列挙し稼働中プロセスの一覧を返す(読み取り専用、sudoは使わない)。
 
     接続を持たないプロセスも追加調査できるよう、PIDと起動時刻を返す。
@@ -244,7 +261,7 @@ def list_processes() -> dict:
     return result
 
 
-def read_logs(source: str) -> dict:
+def read_logs(source: str, deadline: float = None) -> dict:
     """journalctlから直近のログを読む(読み取り専用、sudoは使わない)。
 
     sourceは固定allowlist(_JOURNALCTL_ARGS)のみ受理し、任意pathの読み取りは行わない。
@@ -256,7 +273,7 @@ def read_logs(source: str) -> dict:
 
     cmd = ["journalctl", "--no-pager", "--output=short-iso"] + _JOURNALCTL_ARGS[source]
     try:
-        completed = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        completed = _run(cmd, 15, deadline)
     except subprocess.TimeoutExpired:
         result = {"status": "timeout", "source": source}
         _log_tool_call("read_logs", {"source": source}, result)
@@ -280,7 +297,7 @@ def read_logs(source: str) -> dict:
     return result
 
 
-def list_services() -> dict:
+def list_services(deadline: float = None) -> dict:
     """systemdサービスユニットを列挙し、正常でない状態(failed/auto-restart等)のものを中心に返す
     (読み取り専用、sudoは使わない)。
 
@@ -289,11 +306,10 @@ def list_services() -> dict:
     無いプロセスの故障を検知できないため、サービスの健全性を独立した調査経路として持つ。
     """
     try:
-        completed = subprocess.run(
+        completed = _run(
             ["systemctl", "list-units", "--type=service", "--all", "--no-legend", "--no-pager", "--plain"],
-            capture_output=True,
-            text=True,
-            timeout=15,
+            15,
+            deadline,
         )
     except subprocess.TimeoutExpired:
         result = {"status": "timeout"}
@@ -340,7 +356,7 @@ _INSPECT_SERVICE_KEYS = [
 ]
 
 
-def inspect_service(service_name: str) -> dict:
+def inspect_service(service_name: str, deadline: float = None) -> dict:
     """systemctl showで1つのサービスの詳細プロパティを読む(読み取り専用、sudoは使わない)。"""
     if not _SERVICE_NAME_PATTERN.match(service_name):
         result = {"status": "invalid_service_name", "service_name": service_name}
@@ -348,12 +364,7 @@ def inspect_service(service_name: str) -> dict:
         return result
 
     try:
-        completed = subprocess.run(
-            ["systemctl", "show", service_name, "--no-pager"],
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
+        completed = _run(["systemctl", "show", service_name, "--no-pager"], 15, deadline)
     except subprocess.TimeoutExpired:
         result = {"status": "timeout", "service_name": service_name}
         _log_tool_call("inspect_service", {"service_name": service_name}, result)
@@ -389,11 +400,8 @@ def inspect_service(service_name: str) -> dict:
     start_time = read_start_time(main_pid)
     if main_pid > 0 and boot_id is not None and start_time is not None:
         try:
-            confirmed = subprocess.run(
-                ["systemctl", "show", service_name, "--no-pager", "--property=MainPID"],
-                capture_output=True,
-                text=True,
-                timeout=15,
+            confirmed = _run(
+                ["systemctl", "show", service_name, "--no-pager", "--property=MainPID"], 15, deadline
             )
         except subprocess.TimeoutExpired:
             confirmed = None

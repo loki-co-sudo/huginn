@@ -23,6 +23,11 @@ OBSERVE_CONNECTION_LIMIT = int(os.environ.get("HUGINN_OBSERVE_CONNECTION_LIMIT",
 # 5ステップ×余裕を見込んだ既定値にしている。
 LOOP_MAX_STEPS = int(os.environ.get("HUGINN_LOOP_MAX_STEPS", "5"))
 LOOP_TIMEOUT_SEC = float(os.environ.get("HUGINN_LOOP_TIMEOUT_SEC", "600"))
+# R0-4: 調査全体の期限(LOOP_TIMEOUT_SEC)に対し、残時間がこの値に満たない操作は開始しない。
+# モデル呼び出しは実測30〜130秒(CPU推論)のため下限を30秒とし、ローカルのツールは
+# サブプロセス上限(15秒)より短い数秒を最低限とする。
+MODEL_CALL_MIN_SEC = float(os.environ.get("HUGINN_MODEL_CALL_MIN_SEC", "30"))
+TOOL_CALL_MIN_SEC = float(os.environ.get("HUGINN_TOOL_CALL_MIN_SEC", "5"))
 
 # Phase 6: RAGの検索対象(read-only、複数コーパスを横断検索する)。埋め込みモデル/ベクトルDBは
 # 導入せず、どちらも数十〜百数十ファイル・数MB規模のためキーワード検索で十分と判断した。

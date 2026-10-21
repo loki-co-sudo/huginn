@@ -32,13 +32,15 @@ def analyze(text: str, client: OllamaClient = None) -> dict:
     return result.parsed
 
 
-def judge(observation: dict, client: OllamaClient = None) -> dict:
+def judge(observation: dict, client: OllamaClient = None, timeout: float = None) -> dict:
     """Python側で確定済みのobservationを渡し、hypotheses/recommended_actionsだけをモデルに出させる(Phase 3)。"""
     client = client or OllamaClient()
 
     observation = deepcopy(observation)
     text = json.dumps(observation, ensure_ascii=False)
-    result = client.chat(JUDGMENT_SYSTEM_PROMPT, text, format=JUDGMENT_SCHEMA)
+    # timeout(調査全体の残時間)はあるときだけ渡す。省略時は従来どおりクライアント既定値。
+    extra = {} if timeout is None else {"timeout": timeout}
+    result = client.chat(JUDGMENT_SYSTEM_PROMPT, text, format=JUDGMENT_SCHEMA, **extra)
 
     try:
         jsonschema.validate(instance=result.parsed, schema=JUDGMENT_SCHEMA)

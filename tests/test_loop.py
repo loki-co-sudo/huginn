@@ -27,7 +27,7 @@ class ScriptedClient:
         self._script = list(script)
         self.calls = 0
 
-    def chat(self, system_prompt, user_prompt, format="json"):
+    def chat(self, system_prompt, user_prompt, format="json", timeout=None):
         self.calls += 1
         parsed = self._script.pop(0)
         return ChatResult(
@@ -149,8 +149,8 @@ def test_loop_executes_list_processes_and_read_logs_in_sequence():
     ]
     client = ScriptedClient(script)
     fake_handlers = {
-        "list_processes": lambda: {"status": "ok", "count": 0, "processes": []},
-        "read_logs": lambda source: {"status": "ok", "source": source, "line_count": 0, "lines": []},
+        "list_processes": lambda **_: {"status": "ok", "count": 0, "processes": []},
+        "read_logs": lambda source, **_: {"status": "ok", "source": source, "line_count": 0, "lines": []},
     }
 
     with patch.dict(loop.TOOL_HANDLERS, fake_handlers), patch("loop.retrieve", return_value=[]):
@@ -172,13 +172,13 @@ def test_loop_executes_list_services_then_inspect_service_in_sequence():
     ]
     client = ScriptedClient(script)
     fake_handlers = {
-        "list_services": lambda: {
+        "list_services": lambda **_: {
             "status": "ok",
             "total_count": 100,
             "notable_count": 1,
             "notable": [{"unit": "loki-killswitch.service", "active": "failed", "sub": "auto-restart"}],
         },
-        "inspect_service": lambda service_name: {
+        "inspect_service": lambda service_name, **_: {
             "status": "ok",
             "service_name": service_name,
             "properties": {"SubState": "auto-restart", "NRestarts": "174786"},
@@ -272,8 +272,8 @@ def test_loop_preserves_service_target_after_context_trim(monkeypatch, tmp_path)
         _judgment_for("none"),
     ])
     handlers = {
-        "list_services": lambda: {"status": "ok", "notable": [{"unit": "example.service"}]},
-        "inspect_service": lambda service_name: {"status": "ok"},
+        "list_services": lambda **_: {"status": "ok", "notable": [{"unit": "example.service"}]},
+        "inspect_service": lambda service_name, **_: {"status": "ok"},
     }
     with patch.dict(loop.TOOL_HANDLERS, handlers), patch("loop.retrieve", return_value=[]):
         result = loop.run_loop(OBSERVATION, client=client)
@@ -300,12 +300,12 @@ def test_loop_inspects_listed_process_after_context_trim(monkeypatch, tmp_path):
     script = [_judgment_for("list_processes"), _judgment("inspect_process", 999), _judgment("none")]
     calls = []
 
-    def inspect(pid, expected_start_time, expected_boot_id):
+    def inspect(pid, expected_start_time, expected_boot_id, **_):
         calls.append((pid, expected_start_time, expected_boot_id))
         return {"status": "ok", "pid": pid}
 
     handlers = {
-        "list_processes": lambda: {"status": "ok", "boot_id": "test-boot", "processes": [{"pid": 999, "start_time": "123"}]},
+        "list_processes": lambda **_: {"status": "ok", "boot_id": "test-boot", "processes": [{"pid": 999, "start_time": "123"}]},
         "inspect_process": inspect,
     }
     with patch.dict(loop.TOOL_HANDLERS, handlers):
@@ -392,3 +392,95 @@ def test_cli_outputs_pending_evidence_and_warning(monkeypatch, tmp_path, capsys)
     assert output["unanalyzed_evidence_ids"] == ["tool-1"]
     assert output["evidence"]["tool-1"]["result"]["pid"] == 7788
     assert "未分析の証拠: tool-1" in captured.err
+
+
+# --- R0-4: 共通期限と要求時間 ---
+
+class Clock:
+    def __init__(self, now=1000.0):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    fake = Clock()
+    monkeypatch.setattr(loop, "_clock", fake)
+    return fake
+
+
+class TimedClient(ScriptedClient):
+    """chat()に渡された残時間を記録し、judge1回あたりの所要時間(偽の時計)を進める。"""
+
+    def __init__(self, script, clock, seconds_per_call=0.0):
+        super().__init__(script)
+        self.clock = clock
+        self.seconds_per_call = seconds_per_call
+        self.timeouts = []
+
+    def chat(self, system_prompt, user_prompt, format="json", timeout=None):
+        self.timeouts.append(timeout)
+        self.clock.now += self.seconds_per_call
+        return super().chat(system_prompt, user_prompt, format=format)
+
+
+def test_model_call_receives_the_remaining_time(clock, monkeypatch, tmp_path):
+    monkeypatch.setattr("loop.config.LOG_DIR", str(tmp_path))
+    client = TimedClient([_judgment("none")], clock)
+
+    loop.run_loop(OBSERVATION, client=client, timeout_sec=120)
+
+    assert client.timeouts == [120]
+
+
+def test_model_call_is_not_started_without_the_required_time(clock, monkeypatch, tmp_path):
+    monkeypatch.setattr("loop.config.LOG_DIR", str(tmp_path))
+    monkeypatch.setattr("loop.config.MODEL_CALL_MIN_SEC", 30.0)
+    client = TimedClient([_judgment("none")], clock)
+
+    result = loop.run_loop(OBSERVATION, client=client, timeout_sec=29)
+
+    assert client.calls == 0
+    assert result.stop_reason == "timeout"
+    assert result.skipped_operation == {"operation": "judge", "remaining_sec": 29, "required_sec": 30.0}
+    assert result.unanalyzed_evidence_ids == ["initial"]
+
+
+def test_tool_is_not_started_when_the_model_call_used_the_remaining_time(clock, monkeypatch, tmp_path):
+    monkeypatch.setattr("loop.config.LOG_DIR", str(tmp_path))
+    monkeypatch.setattr("loop.config.MODEL_CALL_MIN_SEC", 30.0)
+    monkeypatch.setattr("loop.config.TOOL_CALL_MIN_SEC", 5.0)
+    client = TimedClient([_judgment("inspect_process", 7788)], clock, seconds_per_call=58.0)
+    called = []
+
+    def handler(pid, **kwargs):
+        called.append(pid)
+        return {"status": "ok"}
+
+    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": handler}):
+        result = loop.run_loop(OBSERVATION, client=client, timeout_sec=60)
+
+    assert called == []
+    assert result.stop_reason == "timeout"
+    assert result.skipped_operation["operation"] == "inspect_process"
+    assert result.skipped_operation["remaining_sec"] == 2.0
+    assert result.final_judgment is not None  # 取得済みの判断は捨てない
+    assert result.steps[-1]["skipped_action"]["action"] == "inspect_process"
+    assert "executed" not in result.steps[-1]
+
+
+def test_handler_receives_the_absolute_deadline(clock, monkeypatch, tmp_path):
+    monkeypatch.setattr("loop.config.LOG_DIR", str(tmp_path))
+    client = TimedClient([_judgment("inspect_process", 7788), _judgment("none")], clock)
+    seen = []
+
+    def handler(pid, deadline=None, **kwargs):
+        seen.append(deadline)
+        return {"status": "ok"}
+
+    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": handler}):
+        loop.run_loop(OBSERVATION, client=client, timeout_sec=300)
+
+    assert seen == [1300.0]
