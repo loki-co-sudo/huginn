@@ -85,6 +85,7 @@ def _run_loop(live: bool) -> int:
                 "evidence": loop_result.evidence,
                 "unanalyzed_evidence_ids": loop_result.unanalyzed_evidence_ids,
                 "partial_evidence_ids": loop_result.partial_evidence_ids,
+                "storage": loop_result.storage,
                 "skipped_operation": loop_result.skipped_operation,
             },
             ensure_ascii=False,

@@ -50,6 +50,8 @@ class LoopResult:
     unanalyzed_evidence_ids: list = field(default_factory=list)
     # モデルの入力に一部しか入らなかった証拠ID(入力の予算に収めるために接続一覧の末尾などを省いた場合)。
     partial_evidence_ids: list = field(default_factory=list)
+    # recorderを渡したときだけ入る {"saved", "case_id", "run_id", "error"}。saved=Falseなら保存されていない。
+    storage: dict = None
     # 残時間不足で開始しなかった操作 {"operation", "remaining_sec", "required_sec"}。stop_reason=="timeout"のときだけ入る。
     skipped_operation: dict = None
 
@@ -59,6 +61,8 @@ def run_loop(
     client: OllamaClient = None,
     max_steps: int = None,
     timeout_sec: float = None,
+    recorder=None,
+    prior_actions=None,
 ) -> LoopResult:
     client = client or OllamaClient()
     max_steps = config.LOOP_MAX_STEPS if max_steps is None else max_steps
@@ -71,6 +75,13 @@ def run_loop(
     validation_observation = deepcopy(observation)
 
     loop_result = LoopResult(observation=observation)
+    # prior_actions: 再開時に過去の実行で記録済みの操作(結果不明のものを含む)。重複拒否にだけ使い、
+    # モデルの文脈にも証拠にも入れない。結果不明の操作は勝手に再実行しない。
+    for prior in prior_actions or []:
+        validation_observation["tool_results"].append(
+            {"action": prior.tool, "args": prior.canonical_args, "result": {"status": f"prior_{prior.status}"}}
+        )
+
     # IDs are local to this run. Preserve full evidence outside trimmed context.
     loop_result.evidence["initial"] = {
         key: deepcopy(value) for key, value in observation.items()
@@ -82,6 +93,8 @@ def run_loop(
         evidence_id = f"input-tool-{index}"
         tool_result_ids.append(evidence_id)
         loop_result.evidence[evidence_id] = deepcopy(entry)
+    if recorder is not None:
+        recorder.start(loop_result.evidence)
     evaluated_ids = set()
     initial_seen_whole = False
     initial_seen_partly = False
@@ -89,6 +102,7 @@ def run_loop(
 
     step_num = 0
     step_record = None
+    current_action_id = None  # 保存先の操作ID(recorderあり、ツール実行中のみ)
     in_flight = None  # 開始したが完了していない操作。中断時に「実行済みでも未実行でもない」と記録する。
     try:
         for step_num in range(1, max_steps + 1):
@@ -129,6 +143,8 @@ def run_loop(
             shown_ids = tool_result_ids[len(tool_result_ids) - kept:] if kept else []
             judgment["evaluated_evidence_ids"] = ["initial", *shown_ids]
             judgment["input_coverage"] = coverage
+            if recorder is not None:
+                recorder.record_judgment(judgment)
             evaluated_ids.update(judgment["evaluated_evidence_ids"])
             if coverage["connections_dropped"]:
                 initial_seen_partly = True
@@ -183,6 +199,8 @@ def run_loop(
 
             handler = TOOL_HANDLERS[validated["action"]]
             tool_error = None
+            action_id = recorder.begin_action(validated["action"], validated["args"]) if recorder is not None else None
+            current_action_id = action_id
             in_flight = {"operation": validated["action"], "args": validated["args"]}
             try:
                 result = handler(**validated["args"], deadline=deadline)
@@ -201,6 +219,12 @@ def run_loop(
             tool_result_ids.append(evidence_id)
             loop_result.evidence[evidence_id] = deepcopy(observation["tool_results"][-1])
             step_record["evidence_id"] = evidence_id
+            if recorder is not None:
+                recorder.finish_action(
+                    current_action_id, evidence_id, validated["action"], validated["args"], result,
+                    failed=tool_error is not None,
+                )
+                current_action_id = None
             validation_observation["tool_results"].append(
                 deepcopy(observation["tool_results"][-1])
             )
@@ -220,6 +244,8 @@ def run_loop(
         # 中断された操作は結果が無いので証拠にも「実行済み」にも入れず、中断された事実だけを残す。
         record = step_record if in_flight and in_flight["operation"] != "judge" and step_record else {"step": step_num}
         record["interrupted"] = in_flight or {"operation": "between_operations"}
+        if recorder is not None:
+            recorder.abort_action(current_action_id)
         loop_result.steps.append(record)
         loop_result.stop_reason = "interrupted"
     except Exception as exc:
@@ -227,6 +253,9 @@ def run_loop(
         loop_result.steps.append({"step": step_num, "error": f"unexpected_error: {_describe(exc)}"})
         loop_result.stop_reason = "error"
 
+    if recorder is not None:
+        recorder.finish(loop_result.stop_reason)
+        loop_result.storage = recorder.summary()
     if initial_seen_partly and not initial_seen_whole:
         loop_result.partial_evidence_ids = ["initial"]
     loop_result.unanalyzed_evidence_ids = [
