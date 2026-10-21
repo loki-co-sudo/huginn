@@ -29,6 +29,13 @@ LOOP_TIMEOUT_SEC = float(os.environ.get("HUGINN_LOOP_TIMEOUT_SEC", "600"))
 MODEL_CALL_MIN_SEC = float(os.environ.get("HUGINN_MODEL_CALL_MIN_SEC", "30"))
 TOOL_CALL_MIN_SEC = float(os.environ.get("HUGINN_TOOL_CALL_MIN_SEC", "5"))
 
+# R0-4: 1回のツール結果がモデルの文脈予算(LOOP_TOKEN_BUDGET)を単独で超えないための上限。
+# 実機ではlist_processesが400件超になり、全件を返すと最新の結果ごと文脈から落ちる。
+# 切り詰めた結果には truncated / omitted_count を付け、完全な結果と区別できるようにする。
+TOOL_OUTPUT_MAX_ITEMS = int(os.environ.get("HUGINN_TOOL_OUTPUT_MAX_ITEMS", "40"))
+TOOL_OUTPUT_MAX_CHARS = int(os.environ.get("HUGINN_TOOL_OUTPUT_MAX_CHARS", "3000"))
+TOOL_OUTPUT_MAX_LINE_CHARS = int(os.environ.get("HUGINN_TOOL_OUTPUT_MAX_LINE_CHARS", "300"))
+
 # Phase 6: RAGの検索対象(read-only、複数コーパスを横断検索する)。埋め込みモデル/ベクトルDBは
 # 導入せず、どちらも数十〜百数十ファイル・数MB規模のためキーワード検索で十分と判断した。
 RAG_CORPORA = [

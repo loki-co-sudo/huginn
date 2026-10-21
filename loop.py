@@ -33,6 +33,10 @@ TOOL_HANDLERS = {
 }
 
 
+def _describe(exc: Exception) -> str:
+    return f"{type(exc).__name__}: {str(exc)[:300]}"
+
+
 def _approx_tokens(observation: dict) -> int:
     return len(json.dumps(observation, ensure_ascii=False)) // 3
 
@@ -86,94 +90,117 @@ def run_loop(
     evaluated_ids = set()
     deadline = _clock() + timeout_sec
 
-    for step_num in range(1, max_steps + 1):
-        remaining = deadline - _clock()
-        if remaining < config.MODEL_CALL_MIN_SEC:
-            loop_result.stop_reason = "timeout"
-            loop_result.skipped_operation = {
-                "operation": "judge",
-                "remaining_sec": remaining,
-                "required_sec": config.MODEL_CALL_MIN_SEC,
-            }
-            break
+    step_num = 0
+    try:
+        for step_num in range(1, max_steps + 1):
+            remaining = deadline - _clock()
+            if remaining < config.MODEL_CALL_MIN_SEC:
+                loop_result.stop_reason = "timeout"
+                loop_result.skipped_operation = {
+                    "operation": "judge",
+                    "remaining_sec": remaining,
+                    "required_sec": config.MODEL_CALL_MIN_SEC,
+                }
+                break
 
-        try:
-            judgment = judge(deepcopy(observation), client=client, timeout=remaining)
-        except OllamaClientError as exc:
-            loop_result.steps.append({"step": step_num, "error": f"ollama_error: {exc}"})
-            loop_result.stop_reason = "error"
-            break
-        except AnalysisValidationError as exc:
-            loop_result.steps.append({"step": step_num, "error": f"validation_error: {exc}"})
-            loop_result.stop_reason = "error"
-            break
+            try:
+                judgment = judge(deepcopy(observation), client=client, timeout=remaining)
+            except OllamaClientError as exc:
+                loop_result.steps.append({"step": step_num, "error": f"ollama_error: {exc}"})
+                loop_result.stop_reason = "error"
+                break
+            except AnalysisValidationError as exc:
+                loop_result.steps.append({"step": step_num, "error": f"validation_error: {exc}"})
+                loop_result.stop_reason = "error"
+                break
 
-        # Record successful model inputs, not a claim of semantic correctness.
-        judgment["evaluated_evidence_ids"] = ["initial", *context_ids]
-        evaluated_ids.update(judgment["evaluated_evidence_ids"])
-        loop_result.final_judgment = judgment
-        step_record = {"step": step_num, "judgment": judgment}
+            # Record successful model inputs, not a claim of semantic correctness.
+            judgment["evaluated_evidence_ids"] = ["initial", *context_ids]
+            evaluated_ids.update(judgment["evaluated_evidence_ids"])
+            loop_result.final_judgment = judgment
+            step_record = {"step": step_num, "judgment": judgment}
 
-        query_text = " ".join(h.get("statement", "") for h in judgment.get("hypotheses", []))
-        retrieved = retrieve(query_text) if query_text.strip() else []
-        observation["reference"] = [
-            {"path": d.path, "corpus": d.corpus, "snippet": d.snippet} for d in retrieved
-        ]
-        if retrieved:
-            step_record["retrieved"] = [{"path": d.path, "score": round(d.score, 2)} for d in retrieved]
+            query_text = " ".join(h.get("statement", "") for h in judgment.get("hypotheses", []))
+            try:
+                retrieved = retrieve(query_text) if query_text.strip() else []
+            except Exception as exc:
+                # 参照資料が読めなくても調査は続ける。ただし「資料なし」と区別できるよう記録する。
+                retrieved = []
+                step_record["retrieval_error"] = _describe(exc)
+            observation["reference"] = [
+                {"path": d.path, "corpus": d.corpus, "snippet": d.snippet} for d in retrieved
+            ]
+            if retrieved:
+                step_record["retrieved"] = [{"path": d.path, "score": round(d.score, 2)} for d in retrieved]
 
-        try:
-            validated = validate_next_action(judgment["next_action"], validation_observation)
-        except ActionValidationError as exc:
-            step_record["validation_error"] = str(exc)
+            try:
+                validated = validate_next_action(judgment["next_action"], validation_observation)
+            except ActionValidationError as exc:
+                step_record["validation_error"] = str(exc)
+                loop_result.steps.append(step_record)
+                loop_result.stop_reason = "rejected"
+                break
+
+            if isinstance(validated, NoAction):
+                loop_result.steps.append(step_record)
+                loop_result.stop_reason = "no_action"
+                break
+
+            if RISK.get(validated["action"]) != "read_only_local":
+                step_record["pending_action"] = validated
+                loop_result.steps.append(step_record)
+                loop_result.stop_reason = "approval_required"
+                break
+
+            remaining = deadline - _clock()
+            if remaining < config.TOOL_CALL_MIN_SEC:
+                step_record["skipped_action"] = validated
+                loop_result.steps.append(step_record)
+                loop_result.stop_reason = "timeout"
+                loop_result.skipped_operation = {
+                    "operation": validated["action"],
+                    "remaining_sec": remaining,
+                    "required_sec": config.TOOL_CALL_MIN_SEC,
+                }
+                break
+
+            handler = TOOL_HANDLERS[validated["action"]]
+            tool_error = None
+            try:
+                result = handler(**validated["args"], deadline=deadline)
+            except Exception as exc:
+                # ハンドラが想定外の例外を出した。成功や「異常なし」にはせず、証拠に失敗として残して止める。
+                tool_error = {"type": type(exc).__name__, "message": str(exc)[:300]}
+                result = {"status": "tool_error", **tool_error}
+            observation["tool_results"].append(
+                {"step": step_num, "action": validated["action"], "args": validated["args"], "result": result}
+            )
+            evidence_id = f"tool-{step_num}"
+            context_ids.append(evidence_id)
+            loop_result.evidence[evidence_id] = deepcopy(observation["tool_results"][-1])
+            step_record["evidence_id"] = evidence_id
+            validation_observation["tool_results"].append(
+                deepcopy(observation["tool_results"][-1])
+            )
+            if tool_error is None:
+                step_record["executed"] = {
+                    "action": validated["action"],
+                    "args": validated["args"],
+                    "result": result,
+                }
+            else:
+                step_record["tool_error"] = tool_error
             loop_result.steps.append(step_record)
-            loop_result.stop_reason = "rejected"
-            break
-
-        if isinstance(validated, NoAction):
-            loop_result.steps.append(step_record)
-            loop_result.stop_reason = "no_action"
-            break
-
-        if RISK.get(validated["action"]) != "read_only_local":
-            step_record["pending_action"] = validated
-            loop_result.steps.append(step_record)
-            loop_result.stop_reason = "approval_required"
-            break
-
-        remaining = deadline - _clock()
-        if remaining < config.TOOL_CALL_MIN_SEC:
-            step_record["skipped_action"] = validated
-            loop_result.steps.append(step_record)
-            loop_result.stop_reason = "timeout"
-            loop_result.skipped_operation = {
-                "operation": validated["action"],
-                "remaining_sec": remaining,
-                "required_sec": config.TOOL_CALL_MIN_SEC,
-            }
-            break
-
-        handler = TOOL_HANDLERS[validated["action"]]
-        result = handler(**validated["args"], deadline=deadline)
-        observation["tool_results"].append(
-            {"step": step_num, "action": validated["action"], "args": validated["args"], "result": result}
-        )
-        evidence_id = f"tool-{step_num}"
-        context_ids.append(evidence_id)
-        loop_result.evidence[evidence_id] = deepcopy(observation["tool_results"][-1])
-        step_record["evidence_id"] = evidence_id
-        validation_observation["tool_results"].append(
-            deepcopy(observation["tool_results"][-1])
-        )
-        step_record["executed"] = {
-            "action": validated["action"],
-            "args": validated["args"],
-            "result": result,
-        }
-        loop_result.steps.append(step_record)
-        _trim_observation(observation, config.LOOP_TOKEN_BUDGET)
-        retained = len(observation["tool_results"])
-        context_ids = context_ids[-retained:] if retained else []
+            if tool_error is not None:
+                loop_result.stop_reason = "error"
+                break
+            _trim_observation(observation, config.LOOP_TOKEN_BUDGET)
+            retained = len(observation["tool_results"])
+            context_ids = context_ids[-retained:] if retained else []
+    except Exception as exc:
+        # 想定外の例外でも、取得済みの証拠・判断と停止理由を返し、実行記録を残す。
+        loop_result.steps.append({"step": step_num, "error": f"unexpected_error: {_describe(exc)}"})
+        loop_result.stop_reason = "error"
 
     loop_result.unanalyzed_evidence_ids = [
         evidence_id for evidence_id in loop_result.evidence

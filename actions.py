@@ -17,6 +17,14 @@ _PROC_READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_proc_r
 _clock = time.monotonic
 
 
+class _CommandNotFound(Exception):
+    """外部コマンド(journalctl/systemctl)が存在しない。呼び出し側がstatusとして返す。"""
+
+    def __init__(self, command):
+        self.command = command
+        super().__init__(command)
+
+
 def _run(cmd, default_timeout, deadline=None):
     """調査全体の期限(time.monotonic基準の絶対時刻)を超えない範囲でsubprocessを実行する。
     期限が来ていれば起動せずTimeoutExpiredにするので、呼び出し側の既存のtimeout処理がそのまま使える。"""
@@ -26,7 +34,10 @@ def _run(cmd, default_timeout, deadline=None):
         if remaining <= 0:
             raise subprocess.TimeoutExpired(cmd, 0)
         timeout = min(default_timeout, remaining)
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError as exc:
+        raise _CommandNotFound(cmd[0]) from exc
 
 
 _JOURNALCTL_ARGS = {
@@ -255,10 +266,33 @@ def list_processes(deadline: float = None) -> dict:
         result = {"status": "identity_unavailable", "count": len(processes), "processes": processes}
         _log_tool_call("list_processes", {}, {"status": result["status"], "count": len(processes)})
         return result
-    result = {"status": "ok", "count": len(processes), "processes": processes, "boot_id": boot_id}
+    total = len(processes)
+    result = {"status": "ok", "count": total, "processes": processes, "boot_id": boot_id}
+    if total > config.TOOL_OUTPUT_MAX_ITEMS:
+        # 全件ではモデルの文脈予算を超える。調査対象にしやすい新しい起動順で上限まで返し、
+        # 一覧に載せなかったPIDは台帳にも入らない(見えていないPIDを調査対象にしない)。
+        newest = sorted(processes, key=lambda p: int(p["start_time"]), reverse=True)
+        result["processes"] = newest[: config.TOOL_OUTPUT_MAX_ITEMS]
+        result["truncated"] = True
+        result["omitted_count"] = total - config.TOOL_OUTPUT_MAX_ITEMS
+        result["order"] = "newest_first"
     # 全件をログに書くとjsonlが肥大化するため、件数のみ記録する(processesの中身はresultとして呼び出し元へは渡る)。
     _log_tool_call("list_processes", {}, {"status": "ok", "count": len(processes)})
     return result
+
+
+def _cap_lines(lines):
+    """ログ行を1行あたりと合計の文字数で切り詰め、新しい行を残す。(切り詰め後の行, 省いた行数)を返す。"""
+    lines = [line[: config.TOOL_OUTPUT_MAX_LINE_CHARS] for line in lines]
+    kept = []
+    total = 0
+    for line in reversed(lines):
+        if total + len(line) > config.TOOL_OUTPUT_MAX_CHARS:
+            break
+        kept.append(line)
+        total += len(line)
+    kept.reverse()
+    return kept, len(lines) - len(kept)
 
 
 def read_logs(source: str, deadline: float = None) -> dict:
@@ -278,6 +312,10 @@ def read_logs(source: str, deadline: float = None) -> dict:
         result = {"status": "timeout", "source": source}
         _log_tool_call("read_logs", {"source": source}, result)
         return result
+    except _CommandNotFound as exc:
+        result = {"status": "command_not_found", "source": source, "command": exc.command}
+        _log_tool_call("read_logs", {"source": source}, result)
+        return result
 
     if completed.returncode != 0:
         # sudoは使わず、権限不足やjournalctl自体の失敗はそのまま事実として返す(§13)。
@@ -289,10 +327,15 @@ def read_logs(source: str, deadline: float = None) -> dict:
         _log_tool_call("read_logs", {"source": source}, result)
         return result
 
-    lines = [line for line in completed.stdout.splitlines() if line]
-    result = {"status": "ok", "source": source, "line_count": len(lines), "lines": lines}
+    all_lines = [line for line in completed.stdout.splitlines() if line]
+    lines, omitted = _cap_lines(all_lines)
+    result = {"status": "ok", "source": source, "line_count": len(all_lines), "lines": lines}
+    if omitted or any(len(line) > config.TOOL_OUTPUT_MAX_LINE_CHARS for line in all_lines):
+        # 行の欠落または1行の切り詰めがあった。総数(line_count)は取得できた行数のまま。
+        result["truncated"] = True
+        result["omitted_count"] = omitted
     _log_tool_call(
-        "read_logs", {"source": source}, {"status": "ok", "source": source, "line_count": len(lines)}
+        "read_logs", {"source": source}, {"status": "ok", "source": source, "line_count": len(all_lines)}
     )
     return result
 
@@ -315,6 +358,10 @@ def list_services(deadline: float = None) -> dict:
         result = {"status": "timeout"}
         _log_tool_call("list_services", {}, result)
         return result
+    except _CommandNotFound as exc:
+        result = {"status": "command_not_found", "command": exc.command}
+        _log_tool_call("list_services", {}, result)
+        return result
 
     if completed.returncode != 0:
         result = {"status": "error", "stderr": completed.stderr.strip()[:300]}
@@ -332,7 +379,15 @@ def list_services(deadline: float = None) -> dict:
 
     notable = [s for s in services if s["active"] == "failed" or s["sub"] in _NOTABLE_SUB_STATES]
 
-    result = {"status": "ok", "total_count": len(services), "notable_count": len(notable), "notable": notable}
+    result = {
+        "status": "ok",
+        "total_count": len(services),
+        "notable_count": len(notable),
+        "notable": notable[: config.TOOL_OUTPUT_MAX_ITEMS],
+    }
+    if len(notable) > config.TOOL_OUTPUT_MAX_ITEMS:
+        result["truncated"] = True
+        result["omitted_count"] = len(notable) - config.TOOL_OUTPUT_MAX_ITEMS
     _log_tool_call(
         "list_services", {}, {"status": "ok", "total_count": len(services), "notable_count": len(notable)}
     )
@@ -369,6 +424,10 @@ def inspect_service(service_name: str, deadline: float = None) -> dict:
         result = {"status": "timeout", "service_name": service_name}
         _log_tool_call("inspect_service", {"service_name": service_name}, result)
         return result
+    except _CommandNotFound as exc:
+        result = {"status": "command_not_found", "service_name": service_name, "command": exc.command}
+        _log_tool_call("inspect_service", {"service_name": service_name}, result)
+        return result
 
     if completed.returncode != 0:
         result = {"status": "error", "service_name": service_name, "stderr": completed.stderr.strip()[:300]}
@@ -403,7 +462,7 @@ def inspect_service(service_name: str, deadline: float = None) -> dict:
             confirmed = _run(
                 ["systemctl", "show", service_name, "--no-pager", "--property=MainPID"], 15, deadline
             )
-        except subprocess.TimeoutExpired:
+        except (subprocess.TimeoutExpired, _CommandNotFound):
             confirmed = None
         if (
             confirmed is not None

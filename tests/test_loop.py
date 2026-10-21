@@ -1,3 +1,4 @@
+import json
 from unittest.mock import patch
 
 import pytest
@@ -484,3 +485,59 @@ def test_handler_receives_the_absolute_deadline(clock, monkeypatch, tmp_path):
         loop.run_loop(OBSERVATION, client=client, timeout_sec=300)
 
     assert seen == [1300.0]
+
+
+# --- R0-4: 例外を部分結果の契約に収束させる ---
+
+def _loop_log_records(tmp_path):
+    path = tmp_path / "loop_runs.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def test_tool_exception_returns_partial_result_and_is_not_swallowed(monkeypatch, tmp_path):
+    monkeypatch.setattr("loop.config.LOG_DIR", str(tmp_path))
+    client = ScriptedClient([_judgment("inspect_process", 7788), _judgment("none")])
+
+    def boom(pid, **_):
+        raise RuntimeError("disk on fire " + "x" * 1000)
+
+    with patch.dict(loop.TOOL_HANDLERS, {"inspect_process": boom}):
+        result = loop.run_loop(OBSERVATION, client=client)
+
+    assert result.stop_reason == "error"
+    assert client.calls == 1
+    error = result.steps[-1]["tool_error"]
+    assert error["type"] == "RuntimeError" and error["message"].startswith("disk on fire")
+    assert len(error["message"]) <= 300
+    assert "executed" not in result.steps[-1]  # 成功扱いにしない
+    assert result.evidence["tool-1"]["result"]["status"] == "tool_error"
+    assert "tool-1" in result.unanalyzed_evidence_ids
+    assert result.final_judgment is not None
+    assert [r["stop_reason"] for r in _loop_log_records(tmp_path)] == ["error"]
+
+
+def test_unexpected_model_side_exception_returns_partial_result(monkeypatch, tmp_path):
+    monkeypatch.setattr("loop.config.LOG_DIR", str(tmp_path))
+
+    class ExplodingClient:
+        def chat(self, *args, **kwargs):
+            raise ValueError("surprise")
+
+    result = loop.run_loop(OBSERVATION, client=ExplodingClient())
+
+    assert result.stop_reason == "error"
+    assert result.steps[-1]["error"].startswith("unexpected_error: ValueError")
+    assert result.unanalyzed_evidence_ids == ["initial"]
+    assert [r["stop_reason"] for r in _loop_log_records(tmp_path)] == ["error"]
+
+
+def test_retrieval_failure_is_recorded_and_does_not_stop_the_run(monkeypatch, tmp_path):
+    monkeypatch.setattr("loop.config.LOG_DIR", str(tmp_path))
+    client = ScriptedClient([_judgment("none", hypotheses=[{"statement": "x", "confidence": "low", "reason": "test"}])])
+
+    with patch("loop.retrieve", side_effect=OSError("corpus unreadable")):
+        result = loop.run_loop(OBSERVATION, client=client)
+
+    assert result.stop_reason == "no_action"
+    assert "OSError" in result.steps[0]["retrieval_error"]
+    assert result.observation["reference"] == []

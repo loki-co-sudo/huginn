@@ -442,3 +442,80 @@ def test_inspect_service_second_call_shares_the_same_deadline(monkeypatch, tmp_p
         inspect_service("ssh.service", deadline=106.0)
 
     assert timeouts == [6.0, 2.0]  # 2回目は残り2秒しか使えない(各15秒ではない)
+
+
+# --- R0-4: コマンド不在と出力量の上限 ---
+
+@pytest.mark.parametrize(
+    "call,command",
+    [
+        (lambda: read_logs("recent"), "journalctl"),
+        (lambda: list_services(), "systemctl"),
+        (lambda: inspect_service("ssh.service"), "systemctl"),
+    ],
+)
+def test_missing_command_is_reported_as_a_tool_status(monkeypatch, tmp_path, call, command):
+    monkeypatch.setattr("actions.config.LOG_DIR", str(tmp_path))
+    with patch("actions.subprocess.run", side_effect=FileNotFoundError(2, "No such file", command)):
+        result = call()
+    assert result["status"] == "command_not_found"
+    assert result["command"] == command
+    record = json.loads((tmp_path / "tool_calls.jsonl").read_text().strip().splitlines()[-1])
+    assert record["result"]["status"] == "command_not_found"
+
+
+def test_missing_command_during_mainpid_confirmation_does_not_crash(monkeypatch, tmp_path):
+    monkeypatch.setattr("actions.config.LOG_DIR", str(tmp_path))
+    shown = _ok_completed("LoadState=loaded\nActiveState=active\nMainPID=42\nId=ssh.service\n")
+    monkeypatch.setattr("actions.read_start_time", lambda pid: "123")
+    with patch("actions.subprocess.run", side_effect=[shown, FileNotFoundError(2, "gone", "systemctl")]):
+        result = inspect_service("ssh.service")
+    assert result["status"] == "ok"
+    assert "main_process" not in result  # 再確認できなかったPIDは調査対象にしない
+
+
+def test_read_logs_output_is_capped_and_marked_truncated(monkeypatch, tmp_path):
+    monkeypatch.setattr("actions.config.LOG_DIR", str(tmp_path))
+    monkeypatch.setattr("actions.config.TOOL_OUTPUT_MAX_CHARS", 1000)
+    monkeypatch.setattr("actions.config.TOOL_OUTPUT_MAX_LINE_CHARS", 100)
+    stdout = "\n".join(f"line{i:02d} " + "x" * 500 for i in range(50)) + "\n"
+    with patch("actions.subprocess.run", return_value=_ok_completed(stdout)):
+        result = read_logs("recent")
+    assert result["line_count"] == 50  # 取得できた総数は変えない
+    assert result["truncated"] is True
+    assert result["omitted_count"] == 50 - len(result["lines"])
+    assert all(len(line) <= 100 for line in result["lines"])
+    assert sum(len(line) for line in result["lines"]) <= 1000
+    assert result["lines"][-1].startswith("line49")  # 新しい行を残す
+
+
+def test_read_logs_within_the_cap_is_not_marked_truncated(monkeypatch, tmp_path):
+    monkeypatch.setattr("actions.config.LOG_DIR", str(tmp_path))
+    with patch("actions.subprocess.run", return_value=_ok_completed("a\nb\n")):
+        result = read_logs("recent")
+    assert result == {"status": "ok", "source": "recent", "line_count": 2, "lines": ["a", "b"]}
+
+
+def test_list_processes_is_capped_newest_first(monkeypatch, tmp_path):
+    monkeypatch.setattr("actions.config.LOG_DIR", str(tmp_path))
+    monkeypatch.setattr("actions.config.TOOL_OUTPUT_MAX_ITEMS", 3)
+    result = list_processes()
+    assert result["status"] == "ok"
+    assert result["count"] > 3  # 実際の総数
+    assert len(result["processes"]) == 3
+    assert result["truncated"] is True
+    assert result["omitted_count"] == result["count"] - 3
+    started = [int(p["start_time"]) for p in result["processes"]]
+    assert started == sorted(started, reverse=True)
+
+
+def test_list_services_notable_is_capped(monkeypatch, tmp_path):
+    monkeypatch.setattr("actions.config.LOG_DIR", str(tmp_path))
+    monkeypatch.setattr("actions.config.TOOL_OUTPUT_MAX_ITEMS", 3)
+    stdout = "".join(f"svc{i}.service loaded failed failed Svc {i}\n" for i in range(10))
+    with patch("actions.subprocess.run", return_value=_ok_completed(stdout)):
+        result = list_services()
+    assert result["total_count"] == 10 and result["notable_count"] == 10
+    assert len(result["notable"]) == 3
+    assert result["truncated"] is True
+    assert result["omitted_count"] == 7
