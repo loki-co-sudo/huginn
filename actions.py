@@ -10,6 +10,7 @@ import time
 import config
 from process_identity import build_target_ledger, read_boot_id, read_start_time
 from redaction import redact_tool_result
+import registry
 from schema import ALLOWED_ACTION_NAMES, ALLOWED_LOG_SOURCES
 
 _PROC_READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_proc_reader.py")
@@ -50,13 +51,8 @@ _JOURNALCTL_ARGS = {
 # Phase 5/6.2/6.3: risk=="read_only_local"のみループが自動実行してよい(§8の承認方針)。
 # いずれもこのマシン自身への読み取り専用操作。対象ホストを選ぶ種類のツール
 # (run_nmap等)は別のrisk区分になる想定で、追加時はここに書く。
-RISK = {
-    "inspect_process": "read_only_local",
-    "list_processes": "read_only_local",
-    "read_logs": "read_only_local",
-    "list_services": "read_only_local",
-    "inspect_service": "read_only_local",
-}
+# 登録元はregistry.py(adapters/local.pyのToolSpec)。ここはその写しで、テストが一致を検査する。
+RISK = registry.risks()
 
 _SERVICE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9@_.\-]+\.service$")
 # 「壊れているかもしれない」を示すsystemdのsub state。list_servicesはこれらを中心に返す。

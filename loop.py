@@ -7,15 +7,11 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 
 import config
+import registry
 from actions import (
     RISK,
     ActionValidationError,
     NoAction,
-    inspect_process,
-    inspect_service,
-    list_processes,
-    list_services,
-    read_logs,
     validate_next_action,
 )
 from analysis import AnalysisValidationError, judge
@@ -27,13 +23,8 @@ from retrieve import retrieve
 
 _clock = time.monotonic
 
-TOOL_HANDLERS = {
-    "inspect_process": inspect_process,
-    "list_processes": list_processes,
-    "read_logs": read_logs,
-    "list_services": list_services,
-    "inspect_service": inspect_service,
-}
+# 登録元はregistry.py。テストはこの辞書を差し替える(patch.dict)ので、モジュールの値として持つ。
+TOOL_HANDLERS = registry.local_handlers()
 
 
 def _describe(exc: Exception) -> str:

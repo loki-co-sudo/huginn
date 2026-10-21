@@ -1,5 +1,7 @@
 """Phase 2のJSON Schema定義。Ollamaへのgrammar制約と応答のpost-hoc validationの両方で同じ辞書を使う。"""
 
+import registry
+
 ANALYSIS_SCHEMA = {
     "type": "object",
     "properties": {
@@ -41,18 +43,12 @@ ANALYSIS_SCHEMA = {
 # 複数回観測されたため。詳細はHUGINN_CONCEPT.md 16章参照)。
 
 # Phase 4/6.2/6.3: モデルが提案できるツールのallowlist。"none"は「追加調査は不要」を表す。
-# actions.pyのRISK/TOOL_HANDLERSと一致させること(ここが唯一の許可リスト)。
-ALLOWED_ACTION_NAMES = [
-    "inspect_process",
-    "list_processes",
-    "read_logs",
-    "list_services",
-    "inspect_service",
-    "none",
-]
+# registry.pyが唯一の登録元。actions.RISK・loop.TOOL_HANDLERSもそこから導く。
+# 登録元はregistry.py(adapters/local.py)。ここはモデルに見せる列挙で、registryから導く。
+ALLOWED_ACTION_NAMES = [*registry.local_tool_names(), "none"]
 
 # journalctlのソース。actions.pyの_JOURNALCTL_SOURCESと一致させること。
-ALLOWED_LOG_SOURCES = ["recent", "errors", "kernel"]
+ALLOWED_LOG_SOURCES = list(registry.LOG_SOURCES)
 
 NEXT_ACTION_SCHEMA = {
     "type": "object",
