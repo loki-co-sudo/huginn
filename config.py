@@ -78,3 +78,7 @@ LOOP_TOKEN_BUDGET = int(NUM_CTX * 0.6)
 DB_PATH = os.environ.get(
     "HUGINN_DB_PATH", os.path.join(os.path.expanduser("~"), ".local", "share", "huginn", "huginn.db")
 )
+
+# R1: モデルへの要求・応答の全文をlogs/に書くか。秘密情報を含み得るため既定は無効(メタデータのみ記録)。
+# 有効にした場合も redaction.redact_text を通す。
+LOG_FULL_REQUESTS = os.environ.get("HUGINN_LOG_FULL_REQUESTS", "0") == "1"

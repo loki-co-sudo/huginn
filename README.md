@@ -41,7 +41,9 @@ python3 -m venv .venv
 
 1回のツール結果は文脈予算を超えないよう上限があります（`HUGINN_TOOL_OUTPUT_MAX_ITEMS`40件、`HUGINN_TOOL_OUTPUT_MAX_CHARS`3000文字、`HUGINN_TOOL_OUTPUT_MAX_LINE_CHARS`300文字）。超えた結果には`truncated: true`と`omitted_count`が付きます。`list_processes`は起動が新しい順に上限まで返し（`order: newest_first`）、一覧に載らなかったPIDは台帳にも入らず調査できません。`read_logs`は新しい行を残します。
 
-JSONを標準出力、進捗を標準エラーに出力します。既定の`logs/`にはモデル要求・応答やツール結果が保存されます。現状は秘密情報の自動マスクと保存期間管理が未実装のため、ログの共有前に内容を確認してください。保存先は`HUGINN_LOG_DIR`で変更できます。
+JSONを標準出力、進捗を標準エラーに出力します。`logs/`（保存先は`HUGINN_LOG_DIR`）には、モデル呼び出しのメタデータ（所要時間・文字数・エラー）とツール結果を保存します。モデルへの要求・応答の全文は既定では保存せず、`HUGINN_LOG_FULL_REQUESTS=1`で有効にできます（有効でもマスクします）。
+
+ツール結果の自由記述（`cmdline`・ログ行・`stderr`・`ExecStart`・サービスの説明）は、受け取った時点で一度だけ秘密らしい値（`password=`形式、`--password VALUE`、Bearerトークン、秘密鍵ブロック、URL内の認証情報、GitHub/AWS/JWT形式）を`[REDACTED:...]`に置き換えます。モデルへの入力、出力の`evidence`、ログは同じマスク済みの内容です。PID・boot ID・起動時刻・unit名などの識別子は変えません。マスクは完全な検出を保証しないため、ログの共有前に内容を確認してください。ログの保存期間管理は未実装です。
 
 ## 検証と設計
 

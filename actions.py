@@ -9,6 +9,7 @@ import time
 
 import config
 from process_identity import build_target_ledger, read_boot_id, read_start_time
+from redaction import redact_tool_result
 from schema import ALLOWED_ACTION_NAMES, ALLOWED_LOG_SOURCES
 
 _PROC_READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_proc_reader.py")
@@ -509,6 +510,7 @@ def inspect_process_sudo(pid: int) -> dict:
 
 def _log_tool_call(action: str, args: dict, result: dict):
     os.makedirs(config.LOG_DIR, exist_ok=True)
+    result, _ = redact_tool_result(result)  # cmdline等の自由記述はログにも秘密を残さない
     record = {
         "timestamp": time.time(),
         "action": action,

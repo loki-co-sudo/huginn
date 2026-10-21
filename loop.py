@@ -20,6 +20,7 @@ from actions import (
 )
 from analysis import AnalysisValidationError, judge
 from ollama_client import OllamaClient, OllamaClientError
+from redaction import redact_text, redact_tool_result
 from retrieve import retrieve
 
 _clock = time.monotonic
@@ -176,8 +177,11 @@ def run_loop(
                 result = handler(**validated["args"], deadline=deadline)
             except Exception as exc:
                 # ハンドラが想定外の例外を出した。成功や「異常なし」にはせず、証拠に失敗として残して止める。
-                tool_error = {"type": type(exc).__name__, "message": str(exc)[:300]}
+                tool_error = {"type": type(exc).__name__, "message": redact_text(str(exc)[:300])}
                 result = {"status": "tool_error", **tool_error}
+            # ツール結果は受け取った時点で一度だけ伏せる。証拠とモデルへの入力が同じ内容になり、
+            # PID・起動時刻などの識別子(台帳が依存する値)は変わらない。
+            result, _ = redact_tool_result(result)
             in_flight = None
             observation["tool_results"].append(
                 {"step": step_num, "action": validated["action"], "args": validated["args"], "result": result}

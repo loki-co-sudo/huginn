@@ -9,6 +9,7 @@ from typing import Any
 import requests
 
 import config
+from redaction import redact_text
 
 
 class OllamaClientError(Exception):
@@ -147,11 +148,19 @@ class OllamaClient:
         record = {
             "timestamp": time.time(),
             "model": self.model,
-            "request": payload,
-            "raw_response": raw_response,
             "error": error,
             "parsed_ok": result is not None,
+            "prompt_chars": sum(len(m.get("content", "")) for m in payload["messages"]),
+            "response_chars": len(raw_response or ""),
         }
+        if config.LOG_FULL_REQUESTS:
+            # 全文は秘密情報を含み得るため、有効でもマスクしてから書く。
+            masked = dict(payload)
+            masked["messages"] = [
+                {**m, "content": redact_text(m.get("content", ""))} for m in payload["messages"]
+            ]
+            record["request"] = masked
+            record["raw_response"] = redact_text(raw_response) if raw_response is not None else None
         if result is not None:
             record["total_duration_ns"] = result.total_duration_ns
             record["load_duration_ns"] = result.load_duration_ns
