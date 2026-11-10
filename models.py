@@ -297,3 +297,127 @@ class Message(_Record):
             created_at=time.time() if created_at is None else created_at,
             meta=dict(meta or {}),
         )
+
+
+# --- 訂正・記憶(migration 0004) ---
+
+FEEDBACK_TYPES = ("correct", "confirm", "false_positive", "unresolved")
+MEMORY_STATUSES = ("candidate", "confirmed", "superseded", "disabled")
+MEMORY_VERDICTS = ("benign", "suspicious", "malicious", "needs_investigation")
+MEMORY_AUTHORS = ("user", "system")
+# 対象の種類ごとの「対象キー」(全て必須。記憶の鍵)と「適用条件」に使える項目。
+# PID・起動時刻・boot IDは再起動で変わるため含めない。ポート番号だけ・プロセス名だけの鍵は作れない。
+MEMORY_TARGET_KEY_FIELDS = {
+    "process": ("comm", "exe"),
+    "listener": ("proto", "port", "process_name"),
+    "outbound": ("process_name", "peer_addr", "peer_port"),
+}
+MEMORY_CONDITION_FIELDS = {
+    "process": ("uid",),
+    "listener": ("bind_scope", "uid", "exe"),
+    "outbound": ("uid", "exe"),
+}
+DEFAULT_MEMORY_TTL_DAYS = 180
+
+
+def _normalize(value) -> str:
+    """照合用の正規化。数値と文字列の表記の違い(1000と"1000")で不一致にしない。"""
+    return str(value).strip()
+
+
+@dataclass
+class Memory(_Record):
+    """利用者が確認した、対象と適用条件つきの結論(1つの版)。観測ではなく、証拠の代わりにもならない。"""
+
+    id: str
+    revision: int
+    workspace_id: str
+    kind: str
+    target_kind: str
+    target_key: dict
+    conditions: dict
+    statement: str
+    verdict: str
+    status: str
+    author: str
+    created_at: float
+    valid_until: float
+    last_confirmed_at: float
+    source_case_id: str = None
+    source_claim_id: str = None
+    source_evidence_ids: list = field(default_factory=list)
+    supersedes_revision: int = None
+
+    @classmethod
+    def create(cls, workspace_id, target_kind, target_key, conditions, statement, verdict,
+               source_case_id=None, source_claim_id=None, source_evidence_ids=(), author="user",
+               status="confirmed", now=None, ttl_days=None, memory_id=None, revision=1, supersedes_revision=None):
+        _check(target_kind, tuple(MEMORY_TARGET_KEY_FIELDS), "Memory.target_kind")
+        _check(verdict, MEMORY_VERDICTS, "Memory.verdict")
+        _check(status, MEMORY_STATUSES, "Memory.status")
+        _check(author, MEMORY_AUTHORS, "Memory.author")
+        if author != "user" and status == "confirmed":
+            raise ModelError("only a user-confirmed memory can be confirmed")
+        if not statement:
+            raise ModelError("Memory.statement is required")
+        key_fields = MEMORY_TARGET_KEY_FIELDS[target_kind]
+        if set(target_key) != set(key_fields) or any(target_key[f] in (None, "") for f in key_fields):
+            raise ModelError(f"Memory.target_key for {target_kind} needs exactly {key_fields}, all known")
+        allowed = MEMORY_CONDITION_FIELDS[target_kind]
+        unknown = set(conditions) - set(allowed)
+        if unknown:
+            raise ModelError(f"Memory.conditions for {target_kind} may only use {allowed}; got {sorted(unknown)}")
+        if any(value in (None, "") for value in conditions.values()):
+            raise ModelError("Memory.conditions must not contain unknown values; leave the field out instead")
+        now = time.time() if now is None else now
+        ttl = DEFAULT_MEMORY_TTL_DAYS if ttl_days is None else ttl_days
+        return cls(
+            id=memory_id or _new_id(), revision=revision, workspace_id=workspace_id, kind="conclusion",
+            target_kind=target_kind,
+            target_key={f: _normalize(target_key[f]) for f in key_fields},
+            conditions={f: _normalize(conditions[f]) for f in allowed if f in conditions},
+            statement=statement, verdict=verdict, status=status, author=author, created_at=now,
+            valid_until=now + ttl * 86400, last_confirmed_at=now,
+            source_case_id=source_case_id, source_claim_id=source_claim_id,
+            source_evidence_ids=list(source_evidence_ids), supersedes_revision=supersedes_revision,
+        )
+
+    @property
+    def target_key_hash(self) -> str:
+        return canonical_hash({"kind": self.target_kind, "key": self.target_key})
+
+    @property
+    def conditions_hash(self) -> str:
+        return canonical_hash(self.conditions)
+
+
+@dataclass
+class Feedback(_Record):
+    """主張に対する利用者の訂正・確認。作った記憶があれば、そのidと版を持つ。"""
+
+    id: str
+    case_id: str
+    claim_id: str
+    type: str
+    statement: str
+    verdict: str
+    author: str
+    evidence_ids: list
+    created_at: float
+    memory_id: str = None
+    memory_revision: int = None
+
+    @classmethod
+    def create(cls, case_id, claim_id, type, statement=None, verdict=None, evidence_ids=(), author="user",
+               memory_id=None, memory_revision=None, created_at=None):
+        _check(type, FEEDBACK_TYPES, "Feedback.type")
+        if verdict is not None:
+            _check(verdict, MEMORY_VERDICTS, "Feedback.verdict")
+        if author != "user":
+            raise ModelError("feedback is recorded only for the user")
+        return cls(
+            id=_new_id(), case_id=case_id, claim_id=claim_id, type=type, statement=statement, verdict=verdict,
+            author=author, evidence_ids=list(evidence_ids),
+            created_at=time.time() if created_at is None else created_at,
+            memory_id=memory_id, memory_revision=memory_revision,
+        )

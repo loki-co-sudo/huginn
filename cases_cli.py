@@ -3,12 +3,14 @@
 import json
 import sys
 
+import config
 import redaction
 from adapters.nmap_xml import NmapXmlAdapter
+from feedback import FeedbackError, commit_feedback, plan_feedback
 from sessions import ask_case
 from importer import ObservationImportError, import_artifact_file, import_observation, load_observation_file
 from models import SCHEMA_VERSION
-from reporting import render_case
+from reporting import _time, render_case
 from storage import Store, StorageError
 
 
@@ -154,12 +156,121 @@ def purge_expired(store) -> int:
     return 0
 
 
+def give_feedback(store, args) -> int:
+    """主張への訂正・確認。--yesが無ければ、保存する内容を表示するだけで保存しない。"""
+    case = _require_case(store, args.case_feedback)
+    if case is None:
+        return 2
+    spec = {}
+    if args.target_pid is not None:
+        spec["pid"] = args.target_pid
+    if args.target_listen:
+        spec["listen"] = args.target_listen
+    if args.target_peer:
+        spec["peer"] = args.target_peer
+    if len(spec) > 1:
+        return _fail("対象は --target-pid / --target-listen / --target-peer のどれか1つで指定してください")
+    try:
+        plan = plan_feedback(store, case, args.claim, args.type, args.statement, args.verdict, spec)
+    except FeedbackError as exc:
+        return _fail(f"訂正を受け付けられません: {exc}")
+    for line in plan.preview():
+        print(line)
+    if not args.yes:
+        print("\nまだ保存していません。この内容でよければ、同じコマンドに --yes を付けて実行してください。")
+        return 0
+    try:
+        record, memory = commit_feedback(store, plan)
+    except FeedbackError as exc:
+        return _fail(f"訂正を保存できません: {exc}")
+    print(f"\n保存しました: 訂正 {record.id[:8]}")
+    if memory is not None:
+        print(f"記憶 {memory.id[:8]} 版{memory.revision} を登録しました"
+              "（次回、対象と条件が今回の観測と一致したときだけ使われます。証拠としては扱いません）")
+    return 0
+
+
+_MEMORY_STATUS_LABEL = {"confirmed": "有効", "superseded": "失効（新しい版あり）", "disabled": "無効化", "candidate": "候補"}
+
+
+def _memory_line(memory, now) -> str:
+    state = _MEMORY_STATUS_LABEL.get(memory.status, memory.status)
+    if memory.status == "confirmed" and now > memory.valid_until:
+        state = "期限切れ（要再確認）"
+    key = ", ".join(f"{k}={v}" for k, v in memory.target_key.items())
+    conditions = ", ".join(f"{k}={v}" for k, v in memory.conditions.items()) or "なし"
+    return (f"{memory.id[:8]} 版{memory.revision}  {state}  [{memory.verdict}]  {memory.target_kind}: {key}  "
+            f"条件: {conditions}\n    {memory.statement}\n    最終確認: {_time(memory.last_confirmed_at)}  "
+            f"期限: {_time(memory.valid_until)}")
+
+
+def list_memory(store) -> int:
+    import time
+
+    workspace = store.ensure_default_workspace()
+    memories = store.list_memories(workspace.id, statuses=("confirmed", "disabled"))
+    if not memories:
+        print("（記憶はありません）")
+    for memory in memories:
+        print(_memory_line(memory, time.time()))
+    return 0
+
+
+def _resolve_memory(store, ref):
+    memory_id = store.resolve_memory_id(ref)
+    if memory_id is None:
+        print(f"[huginn] 記憶を1つに決められません: {ref}（IDの先頭8文字以上で指定してください）", file=sys.stderr)
+    return memory_id
+
+
+def show_memory(store, ref) -> int:
+    import time
+
+    memory_id = _resolve_memory(store, ref)
+    if memory_id is None:
+        return 2
+    for memory in store.memory_revisions(memory_id):
+        print(_memory_line(memory, time.time()))
+        available = [i for i in memory.source_evidence_ids if store.get_evidence(i) is not None]
+        print(f"    元のケース: {memory.source_case_id or '-'}  元の証拠: {len(available)}/{len(memory.source_evidence_ids)}件が保存中"
+              + ("" if len(available) == len(memory.source_evidence_ids) else "（失効した証拠は現在の判断の根拠に使いません）"))
+    print("履歴:")
+    for event in store.memory_events(memory_id):
+        print(f"  {_time(event['created_at'])}  版{event['revision']}  {event['event']}")
+    return 0
+
+
+def change_memory(store, ref, action) -> int:
+    memory_id = _resolve_memory(store, ref)
+    if memory_id is None:
+        return 2
+    if action == "disable":
+        store.set_memory_status(memory_id, "disabled")
+        print(f"無効化しました: {memory_id[:8]}（今後の判断には使いません。--memory-enable で戻せます）")
+    elif action == "enable":
+        store.set_memory_status(memory_id, "confirmed")
+        print(f"有効に戻しました: {memory_id[:8]}")
+    elif action == "reconfirm":
+        store.reconfirm_memory(memory_id)
+        print(f"再確認しました: {memory_id[:8]}（期限を{config.MEMORY_TTL_DAYS}日延長）")
+    else:
+        store.delete_memory(memory_id)
+        print(f"削除しました: {memory_id[:8]}（全ての版を削除。内容を含まない削除記録だけを残します）")
+    return 0
+
+
+_MEMORY_FLAGS = ("memory_show", "memory_disable", "memory_enable", "memory_reconfirm", "memory_delete")
+
+
 def run_case_command(args, client_factory=None) -> int:
     """case系のフラグがあれば実行して終了コードを返す。無ければNone。"""
     if not (args.case_new or args.case_list or args.case_show or args.case_export
             or args.case_import or args.case_import_nmap or args.case_ask or args.case_delete
-            or args.purge_expired):
+            or args.purge_expired or args.case_feedback or args.memory_list
+            or any(getattr(args, flag) for flag in _MEMORY_FLAGS)):
         return None
+    if args.case_feedback and not (args.claim and args.type):
+        return _fail("--case-feedback には --claim と --type が必要です")
     if (args.case_import or args.case_import_nmap) and not args.case:
         return _fail("--case-import / --case-import-nmap には --case CASE_ID が必要です")
     if args.case_ask and not args.question:
@@ -186,6 +297,15 @@ def run_case_command(args, client_factory=None) -> int:
             return ask(store, args.case_ask, args.question, client_factory())
         if args.case_delete:
             return delete_case(store, args.case_delete)
+        if args.case_feedback:
+            return give_feedback(store, args)
+        if args.memory_list:
+            return list_memory(store)
+        if args.memory_show:
+            return show_memory(store, args.memory_show)
+        for flag in _MEMORY_FLAGS[1:]:
+            if getattr(args, flag):
+                return change_memory(store, getattr(args, flag), flag[len("memory_"):])
         return purge_expired(store)
     except (StorageError, json.JSONDecodeError) as exc:
         return _fail(f"失敗しました: {exc}")

@@ -21,6 +21,8 @@ from models import (
     Case,
     Claim,
     Evidence,
+    Feedback,
+    Memory,
     Message,
     Run,
     Workspace,
@@ -507,8 +509,203 @@ class Store:
 
     def delete_case(self, case_id):
         with self._tx() as con:
+            # このケースから作った記憶も消える(外部キー)。内容を含まない削除記録を残す。
+            for row in con.execute("SELECT DISTINCT id FROM memories WHERE source_case_id = ?", (case_id,)).fetchall():
+                self._record_deletion(con, "memory", row["id"])
+                self._memory_event(con, row["id"], 0, "deleted", {"reason": "source_case_deleted"})
             con.execute("DELETE FROM cases WHERE id = ?", (case_id,))
             self._record_deletion(con, "case", case_id)
+
+    # --- 訂正と記憶 ---
+
+    @staticmethod
+    def _memory_event(con, memory_id, revision, event, detail=None, now=None):
+        con.execute(
+            "INSERT INTO memory_events(id, memory_id, revision, event, detail, created_at) VALUES (?,?,?,?,?,?)",
+            (str(uuid.uuid4()), memory_id, revision, event, _dumps(detail or {}),
+             time.time() if now is None else now),
+        )
+
+    @staticmethod
+    def _insert_memory(con, memory: Memory):
+        if memory.author != "user" and memory.status == "confirmed":
+            raise StorageError("only a user-confirmed memory can be confirmed")
+        con.execute(
+            "INSERT INTO memories(id, revision, workspace_id, kind, target_kind, target_key, target_key_hash,"
+            " conditions, conditions_hash, statement, verdict, status, author, created_at, valid_until,"
+            " last_confirmed_at, source_case_id, source_claim_id, source_evidence_ids, supersedes_revision)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (memory.id, memory.revision, memory.workspace_id, memory.kind, memory.target_kind,
+             _dumps(memory.target_key), memory.target_key_hash, _dumps(memory.conditions), memory.conditions_hash,
+             memory.statement, memory.verdict, memory.status, memory.author, memory.created_at, memory.valid_until,
+             memory.last_confirmed_at, memory.source_case_id, memory.source_claim_id,
+             _dumps(memory.source_evidence_ids), memory.supersedes_revision),
+        )
+
+    @staticmethod
+    def _memory(row) -> Memory:
+        return Memory(
+            id=row["id"], revision=row["revision"], workspace_id=row["workspace_id"], kind=row["kind"],
+            target_kind=row["target_kind"], target_key=json.loads(row["target_key"]),
+            conditions=json.loads(row["conditions"]), statement=row["statement"], verdict=row["verdict"],
+            status=row["status"], author=row["author"], created_at=row["created_at"],
+            valid_until=row["valid_until"], last_confirmed_at=row["last_confirmed_at"],
+            source_case_id=row["source_case_id"], source_claim_id=row["source_claim_id"],
+            source_evidence_ids=json.loads(row["source_evidence_ids"]),
+            supersedes_revision=row["supersedes_revision"],
+        )
+
+    def add_memory(self, memory: Memory) -> Memory:
+        """記憶の版を1つ保存する(評価や取り込み用の直接登録)。訂正からの登録はapply_feedbackを使う。"""
+        with self._tx() as con:
+            self._insert_memory(con, memory)
+            self._memory_event(con, memory.id, memory.revision, "registered", {"via": "direct"}, memory.created_at)
+        return memory
+
+    def list_memories(self, workspace_id=None, statuses=("confirmed",)):
+        """案件境界(workspace)と状態で絞ってから返す。全件を読んでから隠す方式にしない。"""
+        sql = "SELECT * FROM memories WHERE status IN (%s)" % ",".join("?" * len(statuses))
+        params = list(statuses)
+        if workspace_id is not None:
+            sql += " AND workspace_id = ?"
+            params.append(workspace_id)
+        sql += " ORDER BY last_confirmed_at DESC, id, revision"
+        return [self._memory(r) for r in self._con.execute(sql, params)]
+
+    def memory_revisions(self, memory_id):
+        return [self._memory(r) for r in self._con.execute(
+            "SELECT * FROM memories WHERE id = ? ORDER BY revision", (memory_id,))]
+
+    def resolve_memory_id(self, prefix: str):
+        """IDまたはその先頭(8文字以上)から記憶のIDを1つに決める。無い・複数あるときはNone。"""
+        if not prefix or not re.fullmatch(r"[0-9a-f-]{8,36}", prefix):
+            return None
+        rows = self._con.execute("SELECT DISTINCT id FROM memories WHERE id LIKE ?", (prefix + "%",)).fetchall()
+        return rows[0]["id"] if len(rows) == 1 else None
+
+    def find_active_memory(self, workspace_id, target_key_hash, conditions_hash):
+        row = self._con.execute(
+            "SELECT * FROM memories WHERE workspace_id = ? AND status = 'confirmed' AND target_key_hash = ?"
+            " AND conditions_hash = ?", (workspace_id, target_key_hash, conditions_hash)).fetchone()
+        return None if row is None else self._memory(row)
+
+    def memory_events(self, memory_id):
+        return [{"revision": r["revision"], "event": r["event"], "detail": json.loads(r["detail"]),
+                 "created_at": r["created_at"]} for r in self._con.execute(
+            "SELECT * FROM memory_events WHERE memory_id = ? ORDER BY rowid", (memory_id,))]
+
+    def set_memory_status(self, memory_id, status, now=None):
+        """有効な版を無効化する(disabled)、または無効化した最新の版を有効に戻す(confirmed)。"""
+        if status not in ("disabled", "confirmed"):
+            raise StorageError(f"cannot set a memory to {status!r}")
+        source = "confirmed" if status == "disabled" else "disabled"
+        with self._tx() as con:
+            row = con.execute(
+                "SELECT revision FROM memories WHERE id = ? AND status = ? ORDER BY revision DESC LIMIT 1",
+                (memory_id, source)).fetchone()
+            if row is None:
+                raise StorageError(f"memory {memory_id} has no {source} revision")
+            con.execute("UPDATE memories SET status = ? WHERE id = ? AND revision = ?",
+                        (status, memory_id, row["revision"]))
+            self._memory_event(con, memory_id, row["revision"], "disabled" if status == "disabled" else "enabled",
+                               now=now)
+        return row["revision"]
+
+    def reconfirm_memory(self, memory_id, now=None, ttl_days=None):
+        """利用者が、記憶が今も正しいことを確認した。期限を延ばす(内容は変えない)。"""
+        now = time.time() if now is None else now
+        ttl = config.MEMORY_TTL_DAYS if ttl_days is None else ttl_days
+        with self._tx() as con:
+            row = con.execute(
+                "SELECT revision FROM memories WHERE id = ? AND status = 'confirmed'", (memory_id,)).fetchone()
+            if row is None:
+                raise StorageError(f"memory {memory_id} has no active revision")
+            con.execute(
+                "UPDATE memories SET last_confirmed_at = ?, valid_until = ? WHERE id = ? AND revision = ?",
+                (now, now + ttl * _DAY_SEC, memory_id, row["revision"]))
+            self._memory_event(con, memory_id, row["revision"], "reconfirmed", now=now)
+        return row["revision"]
+
+    def delete_memory(self, memory_id):
+        """記憶を全ての版ごと削除する。内容を含まない削除記録と履歴だけを残す。"""
+        with self._tx() as con:
+            count = con.execute("DELETE FROM memories WHERE id = ?", (memory_id,)).rowcount
+            if count == 0:
+                raise StorageError(f"unknown memory {memory_id}")
+            self._record_deletion(con, "memory", memory_id)
+            self._memory_event(con, memory_id, 0, "deleted", {"reason": "user_request"})
+        return count
+
+    def set_claim_status(self, claim_id, status):
+        with self._tx() as con:
+            con.execute("UPDATE claims SET verification_status = ? WHERE id = ?", (status, claim_id))
+
+    def apply_feedback(self, feedback: Feedback, reject_claim_id=None, user_claim: Claim = None,
+                       memory: Memory = None, supersede: Memory = None):
+        """訂正を1つの取引で保存する: 訂正の記録、対象の主張の却下、利用者の結論、記憶の新しい版、旧版の失効。
+        途中で失敗したら何も変わらない。"""
+        with self._tx() as con:
+            if supersede is not None:
+                con.execute("UPDATE memories SET status = 'superseded' WHERE id = ? AND revision = ?",
+                            (supersede.id, supersede.revision))
+            if memory is not None:
+                self._insert_memory(con, memory)
+                self._memory_event(
+                    con, memory.id, memory.revision, "corrected" if supersede is not None else "registered",
+                    {"feedback_id": feedback.id, "supersedes_revision": memory.supersedes_revision},
+                    memory.created_at)
+            if reject_claim_id is not None:
+                con.execute("UPDATE claims SET verification_status = 'rejected' WHERE id = ?", (reject_claim_id,))
+            if user_claim is not None:
+                con.execute(
+                    "INSERT INTO claims(id, case_id, kind, statement, origin, verification_status, memory_refs)"
+                    " VALUES (?,?,?,?,?,?,?)",
+                    (user_claim.id, user_claim.case_id, user_claim.kind, user_claim.statement, user_claim.origin,
+                     user_claim.verification_status, _dumps(user_claim.memory_refs)))
+                for position, evidence_id in enumerate(user_claim.evidence_ids):
+                    con.execute("INSERT INTO claim_evidence(claim_id, evidence_id, position) VALUES (?,?,?)",
+                                (user_claim.id, evidence_id, position))
+            con.execute(
+                "INSERT INTO feedback(id, case_id, claim_id, type, statement, verdict, author, evidence_ids,"
+                " memory_id, memory_revision, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (feedback.id, feedback.case_id, feedback.claim_id, feedback.type, feedback.statement,
+                 feedback.verdict, feedback.author, _dumps(feedback.evidence_ids), feedback.memory_id,
+                 feedback.memory_revision, feedback.created_at))
+        return feedback
+
+    def list_feedback(self, case_id):
+        return [Feedback(
+            id=r["id"], case_id=r["case_id"], claim_id=r["claim_id"], type=r["type"], statement=r["statement"],
+            verdict=r["verdict"], author=r["author"], evidence_ids=json.loads(r["evidence_ids"]),
+            created_at=r["created_at"], memory_id=r["memory_id"], memory_revision=r["memory_revision"],
+        ) for r in self._con.execute(
+            "SELECT * FROM feedback WHERE case_id = ? ORDER BY created_at, rowid", (case_id,))]
+
+    def record_memory_use(self, run_id, memory_id, revision, decision, shown, reasons, subject, now=None) -> str:
+        use_id = str(uuid.uuid4())
+        with self._tx() as con:
+            con.execute(
+                "INSERT INTO memory_uses(id, run_id, memory_id, revision, decision, shown, cited, reasons, subject,"
+                " created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (use_id, run_id, memory_id, revision, decision, 1 if shown else 0, 0, _dumps(reasons),
+                 _dumps(subject), time.time() if now is None else now))
+        return use_id
+
+    def mark_memory_cited(self, use_id):
+        with self._tx() as con:
+            con.execute("UPDATE memory_uses SET cited = 1 WHERE id = ?", (use_id,))
+
+    def list_memory_uses(self, run_id=None, case_id=None):
+        if run_id is not None:
+            rows = self._con.execute("SELECT * FROM memory_uses WHERE run_id = ? ORDER BY created_at, rowid", (run_id,))
+        else:
+            rows = self._con.execute(
+                "SELECT u.* FROM memory_uses u JOIN runs r ON r.id = u.run_id WHERE r.case_id = ?"
+                " ORDER BY u.created_at, u.rowid", (case_id,))
+        return [{"id": r["id"], "run_id": r["run_id"], "memory_id": r["memory_id"], "revision": r["revision"],
+                 "decision": r["decision"], "shown": bool(r["shown"]), "cited": bool(r["cited"]),
+                 "reasons": json.loads(r["reasons"]), "subject": json.loads(r["subject"]),
+                 "created_at": r["created_at"]} for r in rows]
 
     @staticmethod
     def _record_deletion(con, kind, target_id):

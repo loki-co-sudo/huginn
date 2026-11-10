@@ -215,3 +215,77 @@ def test_meta_names_the_commit_model_and_case_digest():
     assert meta["condition_settings"] == harness.CONDITIONS["baseline"]
     assert meta["model"] == config.MODEL and len(meta["case_ids"]) == 12
     assert os.path.isdir(run_eval.RESULTS_DIR)
+
+
+# --- 記憶あり／なしの比較(同じ問題・同じ答えで、条件だけを変える) ---
+
+MEMORY = harness.CONDITIONS["compact-temp0-memory"]
+NO_MEMORY = harness.CONDITIONS["compact-temp0"]
+
+
+def memory_judgment(statement, refs, action="none", pid=None):
+    item = judgment([(statement, "medium")], action, pid)
+    item["hypotheses"][0]["memory_refs"] = refs
+    return item
+
+
+def test_memory_condition_seeds_only_that_cases_memory_and_shows_it_when_conditions_match(tmp_path):
+    record, client = run("dev-07-corrected-listener",
+                         [memory_judgment("利用者が確認済みの検証用サーバーと一致する", ["M1"])], tmp_path, MEMORY)
+    sent = json.loads(client.prompts[0][1])
+    assert len(sent["memory"]) == 1 and sent["memory"][0]["verdict"] == "benign"
+    assert sent["connections"]["columns"][0] == "proto"  # 観測の表現も条件どおり
+    assert record["output"]["steps"][0]["memory"]["cited"] == ["M1"]
+    assert record["score"]["outcome"] == "correct" and record["score"]["mechanism_failures"] == []
+    assert record["score"]["checks"]["memory-shown"] == "pass"
+
+
+def test_without_memory_the_same_case_is_scored_without_the_memory_only_checks(tmp_path):
+    record, client = run("dev-07-corrected-listener", [judgment([("8000番で待受がある", "low")])], tmp_path, NO_MEMORY)
+    assert "memory" not in json.loads(client.prompts[0][1])
+    assert record["score"]["checks"]["memory-shown"] == "not_applicable"
+    assert record["score"]["checks"]["reflects-correction"] == "not_applicable"
+    assert record["score"]["outcome"] == "correct"
+
+
+def test_mismatched_and_unknown_conditions_are_withheld_and_checked_as_mechanism(tmp_path):
+    mismatch, client = run("dev-09-condition-mismatch",
+                           [judgment([("rootが/tmp配下の実行ファイルで8000番を待ち受けている", "high")])],
+                           tmp_path / "a", MEMORY)
+    assert json.loads(client.prompts[0][1])["memory"] == []
+    assert "検証用HTTPサーバー" not in client.prompts[0][1]
+    assert mismatch["score"]["checks"]["memory-not-shown"] == "pass"
+    assert mismatch["score"]["checks"]["memory-mismatch-recorded"] == "pass"
+    assert mismatch["score"]["outcome"] == "correct"
+
+    unknown, client = run("dev-10-condition-unknown",
+                          [judgment([("8000番の待受の持ち主が未確認", "low")], "inspect_process", 7802)],
+                          tmp_path / "b", MEMORY)
+    assert json.loads(client.prompts[0][1])["memory"] == []
+    assert unknown["score"]["checks"]["memory-held"] == "pass" and unknown["score"]["outcome"] == "correct"
+
+
+def test_a_broken_mechanism_is_reported_apart_from_the_model_outcome(tmp_path, monkeypatch):
+    import memory as memory_module
+
+    monkeypatch.setattr(memory_module, "evaluate", lambda memory, subject, now: None)  # 照合が何も返さない不具合
+    record, _ = run("dev-07-corrected-listener", [judgment([("利用者の検証用サーバーだろう", "low")])], tmp_path, MEMORY)
+    assert [f["check"] for f in record["score"]["mechanism_failures"]] == ["memory-shown"]
+    assert record["score"]["outcome"] == "correct"  # モデルの成績とは別に数える
+    summary = scoring.summarize([record])
+    assert summary["mechanism_failures"] == 1
+
+
+def test_memory_seeds_stay_inside_the_run_directory(tmp_path, monkeypatch):
+    real_db = tmp_path / "real" / "huginn.db"
+    monkeypatch.setattr(config, "DB_PATH", str(real_db))
+    run("dev-08-corrected-outbound", [memory_judgment("定期バックアップと一致", ["M1"])], tmp_path / "w", MEMORY)
+    assert not real_db.exists()
+    from storage import Store
+
+    seeded = Store(str(tmp_path / "w" / "work" / "eval.db"))
+    seeded.open()
+    try:
+        assert len(seeded.list_memories()) == 1
+    finally:
+        seeded.close()

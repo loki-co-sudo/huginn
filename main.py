@@ -18,9 +18,11 @@ from actions import (
 import cases_cli
 import config
 from analysis import AnalysisValidationError, judge
+from case_context import build_case_context
 from case_recorder import CaseRecorder
 from context_budget import ContextOverflow, fit_observation, prompt_token_budget
 from loop import run_loop
+from memory import MemoryMatcher
 from observe import build_observation, collect_connections, parse_ss_output
 from ollama_client import OllamaClient, OllamaClientError
 from model_view import render_observation
@@ -99,11 +101,13 @@ def _run_analysis(live: bool) -> int:
     return 0
 
 
-def _run_loop(live: bool, case_id: str = None) -> int:
+def _run_loop(live: bool, case_id: str = None, use_memory: bool = True) -> int:
     observation = _load_observation(live)
     recorder = None
     prior_actions = None
     store = None
+    context = None
+    memory = None
     if case_id:
         # --case を指定したときだけ保存する(指定が無ければDBに触れない)。
         try:
@@ -126,13 +130,25 @@ def _run_loop(live: bool, case_id: str = None) -> int:
         client = OllamaClient()
         recorder = CaseRecorder(
             store, case, model=getattr(client, "model", config.MODEL),
-            config_version=f"num_ctx={config.NUM_CTX};redaction={REDACTION_VERSION}",
+            config_version=(f"num_ctx={config.NUM_CTX};redaction={REDACTION_VERSION};view={config.VIEW_FORMAT};"
+                            f"options={json.dumps(config.generation_options(), sort_keys=True)}"),
         )
+        # ケースの目的と前回までの発見(保存済みの記録からコードが組み立てる)を、判断の入力に加える。
+        try:
+            context = build_case_context(store, case)
+        except StorageError as exc:
+            print(f"[huginn] 前回までの発見を読めませんでした（目的だけで続けます）: {exc}", file=sys.stderr)
+            context = {"case": {"objective": case.objective}}
+        # 記憶(利用者の訂正)は、対象と条件が今回の観測と一致したものだけをコードが選んで渡す。
+        if use_memory and config.MEMORY_ENABLED:
+            memory = MemoryMatcher(store, case.workspace_id)
     else:
         client = OllamaClient()
 
     try:
-        loop_result = run_loop(observation, client=client, recorder=recorder, prior_actions=prior_actions)
+        loop_result = run_loop(
+            observation, client=client, recorder=recorder, prior_actions=prior_actions, context=context, memory=memory,
+        )
     finally:
         if store is not None:
             store.close()
@@ -153,6 +169,7 @@ def _run_loop(live: bool, case_id: str = None) -> int:
                 "partial_evidence_ids": loop_result.partial_evidence_ids,
                 "storage": loop_result.storage,
                 "skipped_operation": loop_result.skipped_operation,
+                "memory": loop_result.memory,
             },
             ensure_ascii=False,
             indent=2,
@@ -168,6 +185,17 @@ def _run_loop(live: bool, case_id: str = None) -> int:
             )
         else:
             print(f"[huginn] ケースに保存されませんでした: {loop_result.storage['error']}", file=sys.stderr)
+    if loop_result.memory is not None:
+        used = loop_result.memory
+        print(
+            f"[huginn] 記憶: モデルに渡した{len(used['shown'])}件（うち引用{len(used['cited'])}件）、"
+            f"条件違いで渡さなかった{len(used['mismatch'])}件、保留{len(used['held'])}件",
+            file=sys.stderr,
+        )
+        for entry in used["held"] + used["mismatch"]:
+            print(f"[huginn]   記憶 {entry['memory_id'][:8]}: {'; '.join(entry.get('reasons', []))}", file=sys.stderr)
+        if used.get("error"):
+            print(f"[huginn] 記憶を照合できませんでした（記憶なしで判断しました）: {used['error']}", file=sys.stderr)
     if loop_result.partial_evidence_ids:
         print(
             f"[huginn] 入力の予算に収めるため一部のみモデルに渡した証拠: {', '.join(loop_result.partial_evidence_ids)}"
@@ -292,6 +320,25 @@ def main():
     parser.add_argument("--question", metavar="TEXT", help="--case-askの質問")
     parser.add_argument("--case-delete", metavar="CASE_ID", help="ケースと配下の証拠・主張を削除する")
     parser.add_argument("--purge-expired", action="store_true", help="保持期間を過ぎた証拠を削除する")
+    parser.add_argument("--case-feedback", metavar="CASE_ID",
+                        help="主張を訂正・確認する(--claim と --type が必要。--yes が無ければ内容を表示するだけ)")
+    parser.add_argument("--claim", metavar="REF", help="--case-feedbackの対象の主張(--case-showのC番号、例: C3)")
+    parser.add_argument("--type", choices=["correct", "confirm", "false_positive", "unresolved"],
+                        help="correct=訂正 / confirm=確認 / false_positive=誤検知 / unresolved=未解決(記憶は作らない)")
+    parser.add_argument("--statement", metavar="TEXT", help="訂正・確認の内容(利用者の結論)")
+    parser.add_argument("--verdict", choices=["benign", "suspicious", "malicious", "needs_investigation"],
+                        help="対象についての判定(false_positiveの既定はbenign)")
+    parser.add_argument("--target-pid", type=int, metavar="PID", help="訂正の対象: このケースで調べたプロセス")
+    parser.add_argument("--target-listen", metavar="PORT[/PROTO]", help="訂正の対象: 待受(例: 8000/tcp)")
+    parser.add_argument("--target-peer", metavar="ADDR:PORT", help="訂正の対象: 外部への発信の宛先")
+    parser.add_argument("--yes", action="store_true", help="--case-feedbackの内容を確認済みとして保存する")
+    parser.add_argument("--memory-list", action="store_true", help="記憶(利用者の訂正から作った結論)の一覧")
+    parser.add_argument("--memory-show", metavar="ID", help="記憶の全ての版と履歴を表示する")
+    parser.add_argument("--memory-disable", metavar="ID", help="記憶を無効化する(今後の判断に使わない)")
+    parser.add_argument("--memory-enable", metavar="ID", help="無効化した記憶を有効に戻す")
+    parser.add_argument("--memory-reconfirm", metavar="ID", help="記憶が今も正しいと確認し、期限を延ばす")
+    parser.add_argument("--memory-delete", metavar="ID", help="記憶を全ての版ごと削除する")
+    parser.add_argument("--no-memory", action="store_true", help="--loopで記憶を照合しない(記憶なしの比較用)")
     args = parser.parse_args()
 
     if args.db:
@@ -326,7 +373,7 @@ def main():
         return 0
 
     if args.loop:
-        return _run_loop(args.live, args.case)
+        return _run_loop(args.live, args.case, use_memory=not args.no_memory)
 
     return _run_analysis(args.live)
 

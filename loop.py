@@ -75,8 +75,6 @@ def run_loop(
     judge_extra = {}
     if view_format != "legacy" or context or memory is not None:
         judge_extra["system_prompt"] = system_prompt
-    if memory is not None:
-        judge_extra["schema"] = JUDGMENT_SCHEMA_WITH_MEMORY
 
     observation = deepcopy(observation)
     observation.setdefault("tool_results", [])
@@ -147,13 +145,29 @@ def run_loop(
                     render=render,
                 )
             except ContextOverflow as exc:
-                loop_result.steps.append({"step": step_num, "error": f"context_overflow: {exc}"})
-                loop_result.stop_reason = "context_overflow"
-                break
+                view = None
+                if context and "prior_findings" in context:
+                    # 前回までの発見を入れると収まらない。目的だけを残して、もう一度収める(発見は省いたと示す)。
+                    context = {key: value for key, value in context.items() if key != "prior_findings"}
+                    try:
+                        view, coverage = fit_observation(
+                            system_prompt, observation,
+                            budget=prompt_token_budget(getattr(client, "num_ctx", None)), render=render,
+                        )
+                        coverage["trimmed"] = True
+                        coverage["prior_findings_dropped"] = True
+                    except ContextOverflow as again:
+                        exc = again
+                if view is None:
+                    loop_result.steps.append({"step": step_num, "error": f"context_overflow: {exc}"})
+                    loop_result.stop_reason = "context_overflow"
+                    break
 
             in_flight = {"operation": "judge"}
             try:
-                judgment = judge(render(view), client=client, timeout=remaining, **judge_extra)
+                # 記憶カードを見せるときだけ、各仮説に使ったカードのIDを挙げさせる版のスキーマにする。
+                step_extra = dict(judge_extra, schema=JUDGMENT_SCHEMA_WITH_MEMORY) if cards else judge_extra
+                judgment = judge(render(view), client=client, timeout=remaining, **step_extra)
             except OllamaClientError as exc:
                 loop_result.steps.append({"step": step_num, "error": f"ollama_error: {exc}"})
                 loop_result.stop_reason = "error"

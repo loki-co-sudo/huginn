@@ -14,6 +14,8 @@ _STATUS_LABEL = {
 }
 _ORIGIN_LABEL = {"model": "モデル", "user": "利用者", "system": "システム"}
 _OPEN_ACTION = ("started", "proposed", "validated", "unknown")
+_FEEDBACK_LABEL = {"correct": "訂正", "confirm": "確認", "false_positive": "誤検知", "unresolved": "未解決"}
+_DECISION_LABEL = {"applicable": "適用可", "mismatch": "条件違い（適用しない）", "hold": "保留（適用しない）"}
 
 
 def _time(ts) -> str:
@@ -89,6 +91,10 @@ def render_case(store, case_id: str) -> str:
     interrupted_runs = [r for r in runs if r.status == "interrupted"]
     partial = [e for e in facts if e.coverage.get("truncated")]
 
+    number = {claim.id: f"C{index}" for index, claim in enumerate(claims, 1)}
+    feedback = store.list_feedback(case_id)
+    memory_uses = store.list_memory_uses(case_id=case_id)
+
     out = [f"# ケース: {case.objective}", ""]
     out.append(f"ID: {case.id}　状態: {case.status}　作成: {_time(case.created_at)}　実行: {len(runs)}回")
     out.append(f"対象範囲: {case.target_scope or '（指定なし）'}")
@@ -107,12 +113,28 @@ def render_case(store, case_id: str) -> str:
         f"- 証拠 {_short(e.id)} {e.source}: {_STATUS_LABEL.get(e.status, e.status)} — {_summary(e)}" for e in failed
     ])
     section("仮説（未確認）", [
-        f"- [{_ORIGIN_LABEL.get(c.origin, c.origin)}の仮説・未確認] {c.statement}"
+        f"- {number[c.id]} [{_ORIGIN_LABEL.get(c.origin, c.origin)}の仮説・未確認] {c.statement}"
         f"（根拠の証拠: {', '.join(_short(i) for i in c.evidence_ids) or 'なし'}）" for c in unverified
     ])
-    section("確認済みの結論", [f"- [{_ORIGIN_LABEL.get(c.origin, c.origin)}] {c.statement}" for c in confirmed])
+    section("確認済みの結論",
+            [f"- {number[c.id]} [{_ORIGIN_LABEL.get(c.origin, c.origin)}] {c.statement}" for c in confirmed])
     section("失効・却下された主張", [
-        f"- ({'失効' if c.verification_status == 'invalidated' else '却下'}) {c.statement}" for c in dropped
+        f"- {number[c.id]} ({'失効' if c.verification_status == 'invalidated' else '却下'}) {c.statement}"
+        for c in dropped
+    ])
+    section("訂正・確認の履歴（利用者の入力。観測ではありません）", [
+        f"- [{_time(f.created_at)}] {_FEEDBACK_LABEL.get(f.type, f.type)}: {number.get(f.claim_id, '(削除済みの主張)')}"
+        + (f" → {f.statement}" if f.statement else "")
+        + (f"（記憶 {_short(f.memory_id)} 版{f.memory_revision}）" if f.memory_id else "")
+        for f in feedback
+    ])
+    section("この調査で照合した記憶（記憶は証拠ではありません）", [
+        f"- 記憶 {_short(u['memory_id'])} 版{u['revision']}: {_DECISION_LABEL.get(u['decision'], u['decision'])}"
+        + ("、モデルに渡した" if u["shown"] else "、モデルには渡していない")
+        + ("、回答で引用された" if u["cited"] else "")
+        + (f"（{'; '.join(u['reasons'])}）" if u["reasons"] else "")
+        + f"　実行 {_short(u['run_id'])}"
+        for u in memory_uses
     ])
 
     unknown_lines = [
@@ -126,7 +148,8 @@ def render_case(store, case_id: str) -> str:
 
     checks = []
     if unverified:
-        checks.append(f"- 未確認の仮説が{len(unverified)}件あります。根拠の証拠を確認し、利用者が確認済み・却下を判断してください。")
+        checks.append(f"- 未確認の仮説が{len(unverified)}件あります。根拠の証拠を確認し、利用者が確認済み・却下を判断してください"
+                      "（`--case-feedback <ケースID> --claim C番号 --type ...`）。")
     if open_actions or interrupted_runs:
         checks.append("- 結果不明の操作があります。状態を実機で確認してから、必要なら手動で再度調査してください（自動では再実行しません）。")
     if partial:

@@ -5,6 +5,8 @@ run_loopにrecorderを渡したときだけ保存する。保存に失敗して�
 マスクした後のもの(redaction.REDACTION_VERSION)で、モデル由来の文章も保存前にマスクする。
 """
 
+import json
+
 import redaction
 from models import Claim, Evidence, evidence_status_for
 from storage import StorageError, current_owner
@@ -21,6 +23,8 @@ class CaseRecorder:
         self.run = None
         self.error = None
         self._ids = {}  # ループ内の証拠ID("initial", "tool-1"...) -> 保存した証拠ID
+        self._memory_uses = {}  # (記憶ID, 版, 判定, 対象) -> 保存した利用記録のID
+        self._memory_cited = set()
 
     # 保存の失敗は一度だけ記録し、以降は保存を試みない(調査は止めない)。
     def _guard(self, fn, *args, **kwargs):
@@ -100,11 +104,34 @@ class CaseRecorder:
         if self.run is None:
             return
         evidence_ids = [self._ids[i] for i in judgment.get("evaluated_evidence_ids", []) if i in self._ids]
+        # 仮説が引用した記憶カード(検証済みのIDだけが残っている)を、記憶のIDと版に直して主張に残す。
+        shown = {entry["card_id"]: f"{entry['memory_id']}@{entry['revision']}"
+                 for entry in (judgment.get("memory") or {}).get("shown", [])}
         for hypothesis in judgment.get("hypotheses", []):
             statement = redaction.redact_text(hypothesis.get("statement", ""))
             if not statement:
                 continue
-            self._guard(self.store.add_claim, Claim.from_model_hypothesis(self.case.id, statement, evidence_ids))
+            refs = [shown[card] for card in hypothesis.get("memory_refs") or [] if card in shown]
+            # 記憶を引用しても、モデルの仮説は未確認のまま(記憶は証拠ではない)。
+            claim = Claim.create(self.case.id, "hypothesis", statement, evidence_ids, origin="model", memory_refs=refs)
+            self._guard(self.store.add_claim, claim)
+
+    def record_memory_use(self, match_set, cited_card_ids):
+        """記憶の照合結果(適用可・条件違い・保留)と、モデルに見せたか・引用されたかを保存する。
+        同じ記憶・同じ対象・同じ判定は、1回の実行で1件にまとめる。"""
+        if self.run is None:
+            return
+        for match in match_set.matches:
+            key = (match.memory.id, match.memory.revision, match.decision,
+                   json.dumps(match.subject["ref"], sort_keys=True, ensure_ascii=False))
+            if key not in self._memory_uses:
+                self._memory_uses[key] = self._guard(
+                    self.store.record_memory_use, self.run.id, match.memory.id, match.memory.revision,
+                    match.decision, bool(match.card_id), match.reasons, match.subject["ref"])
+            use_id = self._memory_uses[key]
+            if use_id and match.card_id in cited_card_ids and use_id not in self._memory_cited:
+                self._guard(self.store.mark_memory_cited, use_id)
+                self._memory_cited.add(use_id)
 
     def finish(self, stop_reason):
         if self.run is None:

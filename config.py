@@ -143,5 +143,5 @@ MEMORY_TTL_DAYS = int(os.environ.get("HUGINN_MEMORY_TTL_DAYS", "180"))
 # 1回の判断でモデルに渡す記憶カードの最大数。
 MEMORY_MAX_CARDS = int(os.environ.get("HUGINN_MEMORY_MAX_CARDS", "3"))
 # 再開時にモデルへ渡す「前回までの発見」の上限(種類ごとの件数、1件の文字数)。
-PRIOR_FINDINGS_MAX_ITEMS = int(os.environ.get("HUGINN_PRIOR_FINDINGS_MAX_ITEMS", "8"))
-PRIOR_FINDINGS_MAX_CHARS = int(os.environ.get("HUGINN_PRIOR_FINDINGS_MAX_CHARS", "200"))
+PRIOR_FINDINGS_MAX_ITEMS = int(os.environ.get("HUGINN_PRIOR_FINDINGS_MAX_ITEMS", "5"))
+PRIOR_FINDINGS_MAX_CHARS = int(os.environ.get("HUGINN_PRIOR_FINDINGS_MAX_CHARS", "160"))
