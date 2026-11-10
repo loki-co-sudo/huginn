@@ -79,12 +79,18 @@ class ChatResult:
 class OllamaClient:
     """Ollama /api/chat への問い合わせと構造化ログ記録を担当する。"""
 
-    def __init__(self, base_url=None, model=None, timeout=None, num_ctx=None, log_dir=None):
+    def __init__(self, base_url=None, model=None, timeout=None, num_ctx=None, log_dir=None,
+                 options=None, keep_alive=None):
         self.base_url = base_url or config.OLLAMA_URL
         self.model = model or config.MODEL
         self.timeout = timeout or config.REQUEST_TIMEOUT
         self.num_ctx = num_ctx or config.NUM_CTX
         self.log_dir = log_dir or config.LOG_DIR
+        # 明示された生成設定だけを要求に含める。空ならモデル既定値(従来と同じ要求)。
+        self.options = dict(config.generation_options() if options is None else options)
+        self.keep_alive = config.KEEP_ALIVE if keep_alive is None else keep_alive
+        # 直近の成功した呼び出しの計測値(入力・出力のトークン数と所要時間)。失敗した呼び出しではNone。
+        self.last_metrics = None
 
     def chat(
         self, system_prompt: str, user_prompt: str, format: Any = "json", timeout: float = None
@@ -101,8 +107,11 @@ class OllamaClient:
             "stream": False,
             "think": False,
             "format": format,
-            "options": {"num_ctx": self.num_ctx},
+            "options": {"num_ctx": self.num_ctx, **self.options},
         }
+        if self.keep_alive:
+            payload["keep_alive"] = self.keep_alive
+        self.last_metrics = None
 
         # 最後の砦: Ollamaは入力が上限を超えると先頭4トークンだけ残して黙って切り詰める。送る前に止める。
         required = context_budget.system_prompt_tokens(system_prompt) + context_budget.estimate_tokens(user_prompt)
@@ -160,10 +169,19 @@ class OllamaClient:
             eval_count=body.get("eval_count", 0),
             eval_duration_ns=body.get("eval_duration", 0),
         )
-        self._log(payload, raw_response=raw_content, result=result)
+        self.last_metrics = {
+            "prompt_tokens": result.prompt_eval_count,
+            "output_tokens": result.eval_count,
+            "estimated_prompt_tokens": required,
+            "prompt_eval_sec": round(result.prompt_eval_duration_ns / 1e9, 2),
+            "eval_sec": round(result.eval_duration_ns / 1e9, 2),
+            "load_sec": round(result.load_duration_ns / 1e9, 2),
+            "total_sec": round(result.total_duration_ns / 1e9, 2),
+        }
+        self._log(payload, raw_response=raw_content, result=result, estimated_tokens=required)
         return result
 
-    def _log(self, payload, raw_response=None, error=None, result=None):
+    def _log(self, payload, raw_response=None, error=None, result=None, estimated_tokens=None):
         os.makedirs(self.log_dir, exist_ok=True)
         record = {
             "timestamp": time.time(),
@@ -188,6 +206,11 @@ class OllamaClient:
             record["prompt_eval_duration_ns"] = result.prompt_eval_duration_ns
             record["eval_count"] = result.eval_count
             record["eval_duration_ns"] = result.eval_duration_ns
+            record["options"] = payload["options"]
+            if estimated_tokens is not None:
+                record["estimated_prompt_tokens"] = estimated_tokens
+                # 概算は実測以上になるはず。下回ったら予算管理が切り詰めを見逃す恐れがあるので記録に残す。
+                record["estimate_low"] = bool(result.prompt_eval_count and result.prompt_eval_count > estimated_tokens)
 
         log_path = os.path.join(self.log_dir, "ollama_client.jsonl")
         with open(log_path, "a", encoding="utf-8") as f:

@@ -39,10 +39,27 @@ _PROSE_CHARS_PER_TOKEN = 3.5
 _TEMPLATE_OVERHEAD_TOKENS = 32
 
 
+# 数字・記号の多い文字列(アドレスとポートが並ぶ表、PIDの一覧など)は、1.8文字/トークンより細かく分かれる。
+# 実測(2026-11-10、qwen3.5:4b): 接続の表(列名1回＋行)は1.49〜1.53文字/トークン(3426文字=2292トークン)。
+# 数字は1文字ずつ、記号はおよそ2文字で1トークン強になるため、文字の種類ごとに数えた値も求め、大きい方を使う。
+_DIGIT_TOKENS = 1.0
+_LETTER_TOKENS = 0.34
+_OTHER_ASCII_TOKENS = 0.65
+
+
 def estimate_tokens(text: str, chars_per_token: float = _JSON_CHARS_PER_TOKEN) -> int:
-    """観測のJSONを想定した概算。ASCII以外(全角など)は1文字1トークン以上として数える(安全側)。"""
+    """観測のJSONを想定した概算。ASCII以外(全角など)は1文字1トークン以上として数える(安全側)。
+    既定の比率のときは、文字の種類ごとの概算との大きい方を返す(数字・記号の多い入力で下回らないため)。"""
     ascii_chars = sum(1 for c in text if c.isascii())
-    return math.ceil(ascii_chars / chars_per_token + (len(text) - ascii_chars))
+    non_ascii = len(text) - ascii_chars
+    by_length = ascii_chars / chars_per_token + non_ascii
+    if chars_per_token != _JSON_CHARS_PER_TOKEN:
+        return math.ceil(by_length)
+    digits = sum(1 for c in text if c.isdigit() and c.isascii())
+    letters = sum(1 for c in text if c.isascii() and c.isalpha())
+    others = ascii_chars - digits - letters
+    by_class = digits * _DIGIT_TOKENS + letters * _LETTER_TOKENS + others * _OTHER_ASCII_TOKENS + non_ascii
+    return math.ceil(max(by_length, by_class))
 
 
 def system_prompt_tokens(system_prompt: str) -> int:
@@ -58,8 +75,11 @@ def prompt_token_budget(num_ctx: int = None) -> int:
     return max(0, int((num_ctx - _OLLAMA_RESERVED_TOKENS) * _SAFETY))
 
 
-def fit_observation(system_prompt: str, observation: dict, budget: int = None) -> tuple:
+def fit_observation(system_prompt: str, observation: dict, budget: int = None, render=None) -> tuple:
     """予算に収まるobservationのコピーと、何を省いたか(coverage)を返す。入力は変更しない。
+
+    renderを渡すと、モデルへ実際に送る形(model_view.render_observation)に変換した後の大きさで判定する。
+    返すviewは変換前の形のまま(呼び出し側が同じrenderで変換して送る)。
 
     省く順序: reference → 古いツール結果(最新は残す) → 接続一覧の末尾。
     収まらなければContextOverflow。証拠(evidence)そのものは呼び出し側が別に完全な形で保持する。
@@ -70,7 +90,8 @@ def fit_observation(system_prompt: str, observation: dict, budget: int = None) -
     system_tokens = system_prompt_tokens(system_prompt)
 
     def total():
-        return system_tokens + estimate_tokens(json.dumps(view, ensure_ascii=False))
+        shown = view if render is None else render(view)
+        return system_tokens + estimate_tokens(json.dumps(shown, ensure_ascii=False))
 
     if total() <= budget:
         return view, coverage

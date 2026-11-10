@@ -32,18 +32,24 @@ def analyze(text: str, client: OllamaClient = None) -> dict:
     return result.parsed
 
 
-def judge(observation: dict, client: OllamaClient = None, timeout: float = None) -> dict:
-    """Python側で確定済みのobservationを渡し、hypotheses/recommended_actionsだけをモデルに出させる(Phase 3)。"""
+def judge(observation: dict, client: OllamaClient = None, timeout: float = None,
+          system_prompt: str = None, schema: dict = None) -> dict:
+    """Python側で確定済みのobservationを渡し、hypotheses/recommended_actionsだけをモデルに出させる(Phase 3)。
+
+    system_prompt・schemaは、観測の表現や追加の入力(目的・前回までの発見・記憶)に合わせた版を使うときだけ渡す。
+    省略時は従来のJUDGMENT_SYSTEM_PROMPT・JUDGMENT_SCHEMA。"""
     client = client or OllamaClient()
+    system_prompt = JUDGMENT_SYSTEM_PROMPT if system_prompt is None else system_prompt
+    schema = JUDGMENT_SCHEMA if schema is None else schema
 
     observation = deepcopy(observation)
     text = json.dumps(observation, ensure_ascii=False)
     # timeout(調査全体の残時間)はあるときだけ渡す。省略時は従来どおりクライアント既定値。
     extra = {} if timeout is None else {"timeout": timeout}
-    result = client.chat(JUDGMENT_SYSTEM_PROMPT, text, format=JUDGMENT_SCHEMA, **extra)
+    result = client.chat(system_prompt, text, format=schema, **extra)
 
     try:
-        jsonschema.validate(instance=result.parsed, schema=JUDGMENT_SCHEMA)
+        jsonschema.validate(instance=result.parsed, schema=schema)
     except jsonschema.exceptions.ValidationError as exc:
         raise AnalysisValidationError(result.raw_content, exc) from exc
 

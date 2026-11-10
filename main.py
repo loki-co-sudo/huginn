@@ -23,7 +23,8 @@ from context_budget import ContextOverflow, fit_observation, prompt_token_budget
 from loop import run_loop
 from observe import build_observation, collect_connections, parse_ss_output
 from ollama_client import OllamaClient, OllamaClientError
-from prompts import JUDGMENT_SYSTEM_PROMPT
+from model_view import render_observation
+from prompts import judgment_system_prompt
 from redaction import REDACTION_VERSION
 from sessions import general_ask
 from storage import StorageError
@@ -44,18 +45,26 @@ def _run_analysis(live: bool) -> int:
     observation = _load_observation(live)
     client = OllamaClient()
 
+    view_format = config.VIEW_FORMAT
+    system_prompt = judgment_system_prompt(view_format)
+
+    def render(v):
+        return render_observation(v, view_format)
+
     # --loopと同じく、送る前にOllamaの入力上限へ収める(収めないと先頭4トークン以外が黙って切り詰められる)。
     try:
         view, coverage = fit_observation(
-            JUDGMENT_SYSTEM_PROMPT, observation,
+            system_prompt, observation,
             budget=prompt_token_budget(getattr(client, "num_ctx", None)),
+            render=render,
         )
     except ContextOverflow as exc:
         print(f"[huginn] context_overflow: {exc}", file=sys.stderr)
         return 1
 
     try:
-        result = judge(view, client=client)
+        extra = {} if view_format == "legacy" else {"system_prompt": system_prompt}
+        result = judge(render(view), client=client, **extra)
     except OllamaClientError as exc:
         print(f"[huginn] request failed: {exc}", file=sys.stderr)
         return 1

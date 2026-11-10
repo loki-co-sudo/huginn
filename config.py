@@ -101,3 +101,47 @@ IMPORT_MAX_BYTES = int(os.environ.get("HUGINN_IMPORT_MAX_BYTES", str(5 * 1024 * 
 # 短縮したことを示す。履歴として送る直近の発言数。
 CASE_EVIDENCE_MAX_CHARS = int(os.environ.get("HUGINN_CASE_EVIDENCE_MAX_CHARS", "1500"))
 CASE_HISTORY_MESSAGES = int(os.environ.get("HUGINN_CASE_HISTORY_MESSAGES", "10"))
+
+
+# --- 生成設定・観測の表現・記憶(docs/HANDOFF_LOCAL_AI_EVOLUTION.md) ---
+
+
+def _optional(name, cast):
+    value = os.environ.get(name)
+    return cast(value) if value not in (None, "") else None
+
+
+# 生成設定。未指定(None)の項目は要求に含めず、Ollama側のモデル既定値が使われる
+# (qwen3.5:4bの既定は temperature 1 / top_k 20 / top_p 0.95 / presence_penalty 1.5)。
+# 既定値の根拠は evaluation/results/ の比較記録。
+TEMPERATURE = _optional("HUGINN_TEMPERATURE", float)
+SEED = _optional("HUGINN_SEED", int)
+TOP_P = _optional("HUGINN_TOP_P", float)
+TOP_K = _optional("HUGINN_TOP_K", int)
+PRESENCE_PENALTY = _optional("HUGINN_PRESENCE_PENALTY", float)
+# モデルをメモリに保持する時間(例 "30m")。未指定ならOllamaの既定(5分)。
+KEEP_ALIVE = os.environ.get("HUGINN_KEEP_ALIVE") or None
+
+
+def generation_options() -> dict:
+    """明示された生成設定だけを返す(Ollamaの`options`にそのまま入れる名前)。"""
+    values = {
+        "temperature": TEMPERATURE, "seed": SEED, "top_p": TOP_P, "top_k": TOP_K,
+        "presence_penalty": PRESENCE_PENALTY,
+    }
+    return {name: value for name, value in values.items() if value is not None}
+
+
+# モデルに渡す観測の表現。"legacy"は従来どおり(接続ごとに鍵名と`raw`を持つ)。"compact"は接続を
+# 「列名を1回＋行」の表にし、`raw`と`start_time`を渡さない(証拠・検証用の履歴・台帳は変えない)。
+VIEW_FORMAT = os.environ.get("HUGINN_VIEW_FORMAT", "legacy")
+
+# 記憶(利用者の訂正の再利用)。"0"で照合も提示もしない。
+MEMORY_ENABLED = os.environ.get("HUGINN_MEMORY", "1") == "1"
+# 記憶の有効期間(日)。過ぎた記憶は「要再確認」として保留し、モデルに渡さない。
+MEMORY_TTL_DAYS = int(os.environ.get("HUGINN_MEMORY_TTL_DAYS", "180"))
+# 1回の判断でモデルに渡す記憶カードの最大数。
+MEMORY_MAX_CARDS = int(os.environ.get("HUGINN_MEMORY_MAX_CARDS", "3"))
+# 再開時にモデルへ渡す「前回までの発見」の上限(種類ごとの件数、1件の文字数)。
+PRIOR_FINDINGS_MAX_ITEMS = int(os.environ.get("HUGINN_PRIOR_FINDINGS_MAX_ITEMS", "8"))
+PRIOR_FINDINGS_MAX_CHARS = int(os.environ.get("HUGINN_PRIOR_FINDINGS_MAX_CHARS", "200"))

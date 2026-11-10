@@ -1,5 +1,7 @@
 """Phase 2のJSON Schema定義。Ollamaへのgrammar制約と応答のpost-hoc validationの両方で同じ辞書を使う。"""
 
+from copy import deepcopy
+
 import registry
 
 ANALYSIS_SCHEMA = {
@@ -90,6 +92,17 @@ JUDGMENT_SCHEMA = {
     "required": ["hypotheses", "recommended_actions", "next_action"],
     "additionalProperties": False,
 }
+
+# 記憶カードを見せた判断用。各仮説に、使った記憶カードのID(見せたものだけ)を挙げさせる。
+# コントローラーが検証し、見せていないIDは取り除く(loop.py)。
+JUDGMENT_SCHEMA_WITH_MEMORY = deepcopy(JUDGMENT_SCHEMA)
+_memory_item = JUDGMENT_SCHEMA_WITH_MEMORY["properties"]["hypotheses"]["items"]
+_memory_item["properties"]["memory_refs"] = {
+    "type": "array",
+    "description": "この仮説で使った記憶カードのid(入力のmemoryにあるものだけ)。使っていなければ空。",
+    "items": {"type": "string"},
+}
+_memory_item["required"] = [*_memory_item["required"], "memory_refs"]
 
 # R2: ケースについての質問への回答。根拠は、プロンプトで示した証拠の参照名(E1, E2, ...)で挙げさせ、
 # コントローラーが検証する(示していない参照を含む主張は採用しない)。

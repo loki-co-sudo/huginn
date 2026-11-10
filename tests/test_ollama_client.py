@@ -196,3 +196,57 @@ def test_the_prompt_budget_follows_the_clients_own_num_ctx(tmp_path):
         large.chat("system", prompt)
         with pytest.raises(Exception):
             small.chat("system", prompt)
+
+
+def test_generation_options_are_sent_only_when_set(tmp_path, monkeypatch):
+    with patch("ollama_client.requests.post", return_value=_fake_response()) as mock_post:
+        _client(tmp_path).chat("system", "user")
+    sent = mock_post.call_args.kwargs["json"]
+    assert sent["options"] == {"num_ctx": 4096}  # 未指定ならモデル既定値のまま(従来と同じ要求)
+    assert "keep_alive" not in sent
+
+    monkeypatch.setattr("config.TEMPERATURE", 0.0)
+    monkeypatch.setattr("config.SEED", 42)
+    monkeypatch.setattr("config.KEEP_ALIVE", "30m")
+    with patch("ollama_client.requests.post", return_value=_fake_response()) as mock_post:
+        _client(tmp_path).chat("system", "user")
+    sent = mock_post.call_args.kwargs["json"]
+    assert sent["options"] == {"num_ctx": 4096, "temperature": 0.0, "seed": 42}
+    assert sent["keep_alive"] == "30m"
+
+    explicit = OllamaClient(num_ctx=4096, log_dir=str(tmp_path), options={"temperature": 0.3})
+    with patch("ollama_client.requests.post", return_value=_fake_response()) as mock_post:
+        explicit.chat("system", "user")
+    assert mock_post.call_args.kwargs["json"]["options"] == {"num_ctx": 4096, "temperature": 0.3}
+
+
+def test_last_metrics_reports_tokens_and_durations_and_resets_on_failure(tmp_path):
+    client = _client(tmp_path)
+    with patch("ollama_client.requests.post", return_value=_fake_response()):
+        client.chat("system", "user")
+    metrics = client.last_metrics
+    assert metrics["prompt_tokens"] == 20 and metrics["output_tokens"] == 5
+    assert set(metrics) >= {"prompt_eval_sec", "eval_sec", "load_sec", "total_sec", "estimated_prompt_tokens"}
+    record = json.loads((tmp_path / "ollama_client.jsonl").read_text().strip().splitlines()[-1])
+    assert record["estimate_low"] is False and record["options"] == {"num_ctx": 4096}
+
+    with patch("ollama_client.requests.post", side_effect=requests.exceptions.ConnectionError("down")):
+        with pytest.raises(OllamaConnectionError):
+            client.chat("system", "user")
+    assert client.last_metrics is None
+
+
+def test_log_flags_an_estimate_below_the_measured_prompt_size(tmp_path):
+    response = _fake_response()
+    original = response.json
+
+    def bigger():
+        body = original()
+        body["prompt_eval_count"] = 5000
+        return body
+
+    response.json = bigger
+    with patch("ollama_client.requests.post", return_value=response):
+        _client(tmp_path).chat("system", "user")
+    record = json.loads((tmp_path / "ollama_client.jsonl").read_text().strip().splitlines()[-1])
+    assert record["estimate_low"] is True

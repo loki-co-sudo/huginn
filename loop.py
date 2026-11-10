@@ -16,8 +16,10 @@ from actions import (
 )
 from analysis import AnalysisValidationError, judge
 from context_budget import ContextOverflow, fit_observation, prompt_token_budget
+from model_view import render_observation
 from ollama_client import OllamaClient, OllamaClientError
-from prompts import JUDGMENT_SYSTEM_PROMPT
+from prompts import judgment_system_prompt
+from schema import JUDGMENT_SCHEMA_WITH_MEMORY
 from redaction import redact_text, redact_tool_result
 from retrieve import retrieve
 
@@ -45,6 +47,8 @@ class LoopResult:
     storage: dict = None
     # 残時間不足で開始しなかった操作 {"operation", "remaining_sec", "required_sec"}。stop_reason=="timeout"のときだけ入る。
     skipped_operation: dict = None
+    # 記憶を照合した実行だけ入る。最後の判断での {"shown", "cited", "held", "mismatch", ...}(memory.MatchSet.summary)。
+    memory: dict = None
 
 
 def run_loop(
@@ -54,10 +58,25 @@ def run_loop(
     timeout_sec: float = None,
     recorder=None,
     prior_actions=None,
+    context: dict = None,
+    memory=None,
+    view_format: str = None,
 ) -> LoopResult:
+    """context: モデルに渡す追加の入力 {"case", "prior_findings"}(case_context.build_case_context)。実行中は不変。
+    memory: 記憶の照合役(memory.MemoryMatcher)。Noneなら記憶を使わない。照合はコードが行い、モデルには
+    適用できると判定したカードだけを渡す。どちらも証拠ではなく、権限・対象台帳・重複判定には影響しない。"""
     client = client or OllamaClient()
     max_steps = config.LOOP_MAX_STEPS if max_steps is None else max_steps
     timeout_sec = config.LOOP_TIMEOUT_SEC if timeout_sec is None else timeout_sec
+    view_format = config.VIEW_FORMAT if view_format is None else view_format
+    context = context or None
+    system_prompt = judgment_system_prompt(view_format, with_context=bool(context), with_memory=memory is not None)
+    # 既定の組み合わせではjudge()に追加の引数を渡さない(従来の呼び出しと同じ)。
+    judge_extra = {}
+    if view_format != "legacy" or context or memory is not None:
+        judge_extra["system_prompt"] = system_prompt
+    if memory is not None:
+        judge_extra["schema"] = JUDGMENT_SCHEMA_WITH_MEMORY
 
     observation = deepcopy(observation)
     observation.setdefault("tool_results", [])
@@ -108,11 +127,24 @@ def run_loop(
                 }
                 break
 
+            # 記憶の照合はコードが行う。照合に失敗しても調査は続け、記憶なしとして判断させる。
+            match_set, cards, memory_error = None, None, None
+            if memory is not None:
+                try:
+                    match_set = memory.match(observation)
+                    cards = match_set.cards
+                except Exception as exc:
+                    cards, memory_error = [], _describe(exc)
+
+            def render(v, _cards=cards):
+                return render_observation(v, view_format, context, _cards)
+
             # Ollamaは長すぎる入力を黙って切り詰める(指示文の大半が失われる)ため、送る前に予算へ収める。
             try:
                 view, coverage = fit_observation(
-                    JUDGMENT_SYSTEM_PROMPT, observation,
+                    system_prompt, observation,
                     budget=prompt_token_budget(getattr(client, "num_ctx", None)),
+                    render=render,
                 )
             except ContextOverflow as exc:
                 loop_result.steps.append({"step": step_num, "error": f"context_overflow: {exc}"})
@@ -121,7 +153,7 @@ def run_loop(
 
             in_flight = {"operation": "judge"}
             try:
-                judgment = judge(view, client=client, timeout=remaining)
+                judgment = judge(render(view), client=client, timeout=remaining, **judge_extra)
             except OllamaClientError as exc:
                 loop_result.steps.append({"step": step_num, "error": f"ollama_error: {exc}"})
                 loop_result.stop_reason = "error"
@@ -137,6 +169,11 @@ def run_loop(
             shown_ids = tool_result_ids[len(tool_result_ids) - kept:] if kept else []
             judgment["evaluated_evidence_ids"] = ["initial", *shown_ids]
             judgment["input_coverage"] = coverage
+            if memory is not None:
+                judgment["memory"] = _settle_memory_refs(judgment, match_set, memory_error)
+                loop_result.memory = judgment["memory"]
+                if recorder is not None and match_set is not None:
+                    recorder.record_memory_use(match_set, judgment["memory"]["cited"])
             if recorder is not None:
                 recorder.record_judgment(judgment)
             evaluated_ids.update(judgment["evaluated_evidence_ids"])
@@ -146,6 +183,9 @@ def run_loop(
                 initial_seen_whole = True
             loop_result.final_judgment = judgment
             step_record = {"step": step_num, "judgment": judgment}
+            metrics = getattr(client, "last_metrics", None)
+            if metrics:
+                step_record["model_call"] = dict(metrics)
 
             query_text = " ".join(h.get("statement", "") for h in judgment.get("hypotheses", []))
             try:
@@ -258,6 +298,26 @@ def run_loop(
     ]
     _log_loop_run(loop_result)
     return loop_result
+
+
+def _settle_memory_refs(judgment: dict, match_set, memory_error) -> dict:
+    """モデルが挙げた記憶カードのIDを検証する。見せていないIDは取り除き、件数を残す(黙って捨てない)。
+    返り値は、この判断での記憶の使われ方(見せた・引用された・保留・条件違い)。"""
+    summary = match_set.summary() if match_set is not None else {
+        "shown": [], "held": [], "mismatch": [], "not_shown_over_limit": []}
+    shown_ids = {entry["card_id"] for entry in summary["shown"]}
+    cited, invalid = [], 0
+    for hypothesis in judgment.get("hypotheses", []):
+        refs = hypothesis.get("memory_refs") or []
+        valid = [ref for ref in refs if ref in shown_ids]
+        invalid += len(refs) - len(valid)
+        hypothesis["memory_refs"] = valid
+        cited.extend(ref for ref in valid if ref not in cited)
+    summary["cited"] = cited
+    summary["invalid_refs"] = invalid
+    if memory_error:
+        summary["error"] = memory_error
+    return summary
 
 
 def _log_loop_run(loop_result: LoopResult):
