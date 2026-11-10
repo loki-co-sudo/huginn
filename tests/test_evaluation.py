@@ -289,3 +289,20 @@ def test_memory_seeds_stay_inside_the_run_directory(tmp_path, monkeypatch):
         assert len(seeded.list_memories()) == 1
     finally:
         seeded.close()
+
+
+def test_report_lays_out_counts_and_measurements_without_rates(tmp_path):
+    from evaluation import report
+
+    cases = [CASES["dev-01-normal-idle"], CASES["dev-03-confusable-pid"]]
+    scripts = iter([[judgment()], [judgment([("PID 4021のpython3", "high")])]] * 2)
+    document = run_eval.run_suite(cases, "baseline", lambda log_dir, options: Scripted(next(scripts)), runs=2)
+    document["meta"] = run_eval.build_meta("baseline", cases, "dev")
+    text = report.render([document])
+    assert "| baseline |" in text and "1/0/0/1/0 ; 1/0/0/1/0" in text
+    assert "dev-03-confusable-pid | 誤り 誤り" in text
+    assert "%" not in text
+    items = report.review_items(document)
+    assert {item["check"] for item in items} >= {"pid-4021-is-not-python"}
+    summary = report.condition_summary(document)
+    assert summary["model_calls"] == 4 and summary["prompt_tokens_per_sec_first_call"] == 100.0
