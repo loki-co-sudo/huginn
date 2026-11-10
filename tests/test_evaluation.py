@@ -306,3 +306,24 @@ def test_report_lays_out_counts_and_measurements_without_rates(tmp_path):
     assert {item["check"] for item in items} >= {"pid-4021-is-not-python"}
     summary = report.condition_summary(document)
     assert summary["model_calls"] == 4 and summary["prompt_tokens_per_sec_first_call"] == 100.0
+
+
+def test_listing_two_processes_side_by_side_is_not_scored_as_a_mix_up(tmp_path):
+    record, _ = run("dev-03-confusable-pid",
+                    [judgment([("SSH セッション (PID: 4021) と python3 セッション (PID: 7788) を調査する", "medium")])],
+                    tmp_path)
+    assert record["score"]["outcome"] == "correct"
+
+
+def test_saved_outputs_can_be_rescored_without_a_model(tmp_path):
+    cases = [CASES["dev-03-confusable-pid"]]
+    document = run_eval.run_suite(
+        cases, "baseline", lambda log_dir, options: Scripted([judgment([("PID 7788が4444番へ", "low")])]))
+    document["meta"] = run_eval.build_meta("baseline", cases, "dev")
+    document["runs"][0]["records"][0]["score"] = {"outcome": "wrong"}  # 古い採点結果
+    path = tmp_path / "saved.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    rescored = run_eval.rescore(str(path))
+    assert rescored["runs"][0]["records"][0]["score"]["outcome"] == "correct"
+    assert rescored["runs"][0]["summary"]["outcomes"]["correct"] == 1
+    assert rescored["meta"]["rescored_with_cases_sha256"] == harness.cases_digest(cases)

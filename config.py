@@ -106,16 +106,21 @@ CASE_HISTORY_MESSAGES = int(os.environ.get("HUGINN_CASE_HISTORY_MESSAGES", "10")
 # --- 生成設定・観測の表現・記憶(docs/HANDOFF_LOCAL_AI_EVOLUTION.md) ---
 
 
-def _optional(name, cast):
+def _optional(name, cast, default=None):
+    """環境変数が無ければ既定値。空文字または"model"なら未指定(None。モデル側の既定値に任せる)。"""
     value = os.environ.get(name)
-    return cast(value) if value not in (None, "") else None
+    if value is None:
+        return default
+    return None if value.strip() in ("", "model") else cast(value)
 
 
 # 生成設定。未指定(None)の項目は要求に含めず、Ollama側のモデル既定値が使われる
 # (qwen3.5:4bの既定は temperature 1 / top_k 20 / top_p 0.95 / presence_penalty 1.5)。
-# 既定値の根拠は evaluation/results/ の比較記録。
-TEMPERATURE = _optional("HUGINN_TEMPERATURE", float)
-SEED = _optional("HUGINN_SEED", int)
+# 温度0・seed 42を既定にしたのは2026-11-11の比較による(evaluation/results/)。モデル既定(温度1)は同じ12問で
+# 3回の結果が9〜11問と揺れ、温度0は2回とも同じ11問だった。温度0でも長い出力の文面は実行ごとに変わることがある。
+# モデル既定に戻すには HUGINN_TEMPERATURE=model HUGINN_SEED=model。
+TEMPERATURE = _optional("HUGINN_TEMPERATURE", float, 0.0)
+SEED = _optional("HUGINN_SEED", int, 42)
 TOP_P = _optional("HUGINN_TOP_P", float)
 TOP_K = _optional("HUGINN_TOP_K", int)
 PRESENCE_PENALTY = _optional("HUGINN_PRESENCE_PENALTY", float)

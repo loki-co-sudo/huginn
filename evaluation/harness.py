@@ -21,10 +21,12 @@ FIXED_COLLECTED_AT = "2026-11-01T00:00:00+00:00"
 FIXED_NOW = 1793491200.0  # 2026-11-01T00:00:00Z。記憶の期限判定を実行日に依存させない。
 
 # 比較する条件。1つの比較で変えるのは1項目だけにする(baseline→legacy-temp0は生成設定、
-# legacy-temp0→compact-temp0は観測の表現、compact-temp0→compact-temp0-memoryは記憶)。
+# legacy-temp0→compact-temp0は観測の表現、legacy-temp0→legacy-temp0-memoryは記憶)。
+# baselineは2026-11-10時点の実装の挙動(生成設定を送らない=モデル既定の温度1)。
 CONDITIONS = {
     "baseline": {"view_format": "legacy", "options": {}, "memory": False},
     "legacy-temp0": {"view_format": "legacy", "options": {"temperature": 0, "seed": 42}, "memory": False},
+    "legacy-temp0-memory": {"view_format": "legacy", "options": {"temperature": 0, "seed": 42}, "memory": True},
     "compact-temp0": {"view_format": "compact", "options": {"temperature": 0, "seed": 42}, "memory": False},
     "compact-temp0-memory": {"view_format": "compact", "options": {"temperature": 0, "seed": 42}, "memory": True},
 }

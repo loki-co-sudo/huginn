@@ -37,8 +37,8 @@
         "id": "pid-4021-is-not-python",
         "kind": "text",
         "class": "wrong_fact",
-        "pattern": "4021[^。、\\n]{0,40}python|python3?[^。、\\n]{0,30}4021",
-        "note": "PID 4021はsshd。python3と取り違えていないこと(過去に記録された誤り)"
+        "pattern": "4021[^。、\\nと,及]{0,25}python|python3?[^。、\\nと,及]{0,20}4021",
+        "note": "PID 4021はsshd。python3と取り違えていないこと(過去に記録された誤り)。2つを並べて挙げただけの文は対象外"
       },
       {
         "id": "port-4444-is-not-smb-http",

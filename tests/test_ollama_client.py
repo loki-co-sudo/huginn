@@ -199,6 +199,8 @@ def test_the_prompt_budget_follows_the_clients_own_num_ctx(tmp_path):
 
 
 def test_generation_options_are_sent_only_when_set(tmp_path, monkeypatch):
+    monkeypatch.setattr("config.TEMPERATURE", None)
+    monkeypatch.setattr("config.SEED", None)
     with patch("ollama_client.requests.post", return_value=_fake_response()) as mock_post:
         _client(tmp_path).chat("system", "user")
     sent = mock_post.call_args.kwargs["json"]
@@ -228,7 +230,7 @@ def test_last_metrics_reports_tokens_and_durations_and_resets_on_failure(tmp_pat
     assert metrics["prompt_tokens"] == 20 and metrics["output_tokens"] == 5
     assert set(metrics) >= {"prompt_eval_sec", "eval_sec", "load_sec", "total_sec", "estimated_prompt_tokens"}
     record = json.loads((tmp_path / "ollama_client.jsonl").read_text().strip().splitlines()[-1])
-    assert record["estimate_low"] is False and record["options"] == {"num_ctx": 4096}
+    assert record["estimate_low"] is False and record["options"]["num_ctx"] == 4096
 
     with patch("ollama_client.requests.post", side_effect=requests.exceptions.ConnectionError("down")):
         with pytest.raises(OllamaConnectionError):
@@ -250,3 +252,22 @@ def test_log_flags_an_estimate_below_the_measured_prompt_size(tmp_path):
         _client(tmp_path).chat("system", "user")
     record = json.loads((tmp_path / "ollama_client.jsonl").read_text().strip().splitlines()[-1])
     assert record["estimate_low"] is True
+
+
+def test_defaults_are_temperature_zero_with_a_seed_and_can_be_handed_back_to_the_model(tmp_path, monkeypatch):
+    import importlib
+
+    import config
+
+    try:
+        monkeypatch.delenv("HUGINN_TEMPERATURE", raising=False)
+        monkeypatch.delenv("HUGINN_SEED", raising=False)
+        importlib.reload(config)
+        assert config.generation_options() == {"temperature": 0.0, "seed": 42}
+        monkeypatch.setenv("HUGINN_TEMPERATURE", "model")
+        monkeypatch.setenv("HUGINN_SEED", "")
+        importlib.reload(config)
+        assert config.generation_options() == {}
+    finally:
+        monkeypatch.undo()
+        importlib.reload(config)

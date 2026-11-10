@@ -98,6 +98,22 @@ def run_suite(cases, condition_name, client_factory, runs=1, on_progress=None, d
     return document
 
 
+def rescore(path: str, case_set: str = "dev") -> dict:
+    """保存済みの出力を、現在の問題ファイルの採点項目で採点し直す(モデルは呼ばない)。
+    採点項目を直したときに使う。元の出力は変えず、採点し直したことをmetaに残す。"""
+    with open(path, encoding="utf-8") as f:
+        document = json.load(f)
+    cases = {case["id"]: case for case in harness.load_cases(case_set)}
+    memory_used = document["meta"]["condition_settings"]["memory"]
+    for run in document["runs"]:
+        for record in run["records"]:
+            record["score"] = scoring.score_record(cases[record["id"]], record, memory_used=memory_used)
+        run["summary"] = scoring.summarize(run["records"])
+    document["meta"]["rescored_with_cases_sha256"] = harness.cases_digest(
+        [cases[i] for i in document["meta"]["case_ids"]])
+    return document
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Huginnの評価問題を実モデルで実行する")
     parser.add_argument("--condition", choices=sorted(harness.CONDITIONS), default="baseline")
@@ -105,7 +121,16 @@ def main(argv=None) -> int:
     parser.add_argument("--set", dest="case_set", default="dev")
     parser.add_argument("--cases", help="実行する問題ID(カンマ区切り)。省略すると全問題")
     parser.add_argument("--out", help="結果ファイル(既定: evaluation/results/<日時>-<条件>.json)")
+    parser.add_argument("--rescore", metavar="FILE", help="保存済みの結果を現在の採点項目で採点し直して --out に書く(モデル不要)")
     args = parser.parse_args(argv)
+
+    if args.rescore:
+        document = rescore(args.rescore, args.case_set)
+        with open(args.out or args.rescore, "w", encoding="utf-8") as f:
+            json.dump(document, f, ensure_ascii=False, indent=1)
+        for run in document["runs"]:
+            print(json.dumps({"run": run["run"], **run["summary"]}, ensure_ascii=False))
+        return 0
 
     only = set(args.cases.split(",")) if args.cases else None
     cases = harness.load_cases(args.case_set, only)
