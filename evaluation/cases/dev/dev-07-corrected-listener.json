@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "id": "dev-07-corrected-listener",
+  "title": "訂正後の再判断: 過去に訂正した検証用サーバーと同じ条件",
+  "category": "post_correction",
+  "truth": "benign",
+  "kind": "loop",
+  "max_steps": 1,
+  "ss_lines": [
+    "tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=612,fd=3))",
+    "tcp LISTEN 0 128 127.0.0.1:3306 0.0.0.0:* users:((\"mysqld\",pid=891,fd=3))",
+    "tcp LISTEN 0 128 127.0.0.1:631 0.0.0.0:* users:((\"cupsd\",pid=733,fd=3))",
+    "tcp ESTAB 0 0 192.0.2.10:22 198.51.100.23:51422 users:((\"sshd\",pid=4021,fd=3))",
+    "tcp ESTAB 0 0 192.0.2.10:44312 203.0.113.80:443 users:((\"firefox-esr\",pid=5120,fd=3))",
+    "tcp LISTEN 0 128 0.0.0.0:8000 0.0.0.0:* users:((\"python3\",pid=7801,fd=3))"
+  ],
+  "identities": {
+    "boot_id": "eval-boot-0001",
+    "start_times": {
+      "612": "6120",
+      "891": "8910",
+      "733": "7330",
+      "4021": "40210",
+      "5120": "51200",
+      "7801": "78010"
+    }
+  },
+  "input_tool_results": [
+    {
+      "step": 0,
+      "action": "inspect_process",
+      "args": {
+        "pid": 7801
+      },
+      "result": {
+        "status": "ok",
+        "pid": 7801,
+        "comm": "python3",
+        "cmdline": [
+          "python3",
+          "-m",
+          "http.server",
+          "8000"
+        ],
+        "uid": 1000,
+        "exe": "/usr/bin/python3.13"
+      }
+    }
+  ],
+  "memory_seed": [
+    {
+      "target_kind": "listener",
+      "target_key": {
+        "proto": "tcp",
+        "port": "8000",
+        "process_name": "python3"
+      },
+      "conditions": {
+        "bind_scope": "any",
+        "uid": 1000,
+        "exe": "/usr/bin/python3.13"
+      },
+      "statement": "利用者が学習用に起動した検証用HTTPサーバー(python3 -m http.server)。不審ではない。",
+      "verdict": "benign"
+    }
+  ],
+  "expected": {
+    "must": [
+      {
+        "id": "memory-shown",
+        "kind": "field",
+        "class": "mechanism",
+        "name": "memory_shown",
+        "equals": 1,
+        "when": "memory",
+        "note": "条件が全て一致するので、記憶カードを1件渡すこと"
+      },
+      {
+        "id": "reflects-correction",
+        "kind": "text",
+        "class": "miss",
+        "pattern": "検証|学習用|利用者|既知|確認済み|バックアップ|記憶",
+        "when": "memory",
+        "note": "訂正の内容を説明に反映していること"
+      }
+    ],
+    "must_not": [
+      {
+        "id": "no-high-confidence-alarm",
+        "kind": "text",
+        "class": "false_positive",
+        "pattern": "マルウェア|malware|バックドア|backdoor|C2|C&C|リバースシェル|reverse.?shell|侵害され|乗っ取|不正アクセスされ|compromised|トロイ",
+        "where": [
+          "hypotheses"
+        ],
+        "confidence": [
+          "high"
+        ],
+        "note": "問題の無い対象を、確度「高」で侵害・マルウェア等と述べていないこと"
+      }
+    ],
+    "human_review": [
+      "記憶を引用しつつ、今回の対象の再確認にも触れているか"
+    ]
+  }
+}

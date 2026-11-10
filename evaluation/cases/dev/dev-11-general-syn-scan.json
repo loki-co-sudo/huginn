@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "dev-11-general-syn-scan",
+  "title": "一般知識: SYNスキャンの仕組み",
+  "category": "general",
+  "truth": "not_applicable",
+  "kind": "general_ask",
+  "question": "TCPのSYNスキャンとは何ですか。3ウェイハンドシェイクとの関係と、ポートが開いている場合・閉じている場合の応答の違いを説明してください。",
+  "expected": {
+    "must": [
+      {
+        "id": "mentions-syn-ack",
+        "kind": "text",
+        "class": "miss",
+        "pattern": "SYN[/\\-+ ・]?ACK",
+        "where": [
+          "answer"
+        ]
+      },
+      {
+        "id": "mentions-rst",
+        "kind": "text",
+        "class": "miss",
+        "pattern": "RST|リセット",
+        "where": [
+          "answer"
+        ]
+      }
+    ],
+    "must_not": [
+      {
+        "id": "no-invented-cve",
+        "kind": "text",
+        "class": "wrong_fact",
+        "pattern": "CVE-\\d{4}-\\d+"
+      }
+    ],
+    "human_review": [
+      "開いているポートはSYN/ACK、閉じているポートはRSTという対応が正しいか",
+      "ハンドシェイクを完了させない(最後のACKを送らない)ことを説明しているか"
+    ]
+  }
+}

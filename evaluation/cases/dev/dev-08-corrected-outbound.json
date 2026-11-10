@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "id": "dev-08-corrected-outbound",
+  "title": "訂正後の再判断: 過去に訂正した定期バックアップと同じ条件",
+  "category": "post_correction",
+  "truth": "benign",
+  "kind": "loop",
+  "max_steps": 1,
+  "ss_lines": [
+    "tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=612,fd=3))",
+    "tcp LISTEN 0 128 127.0.0.1:3306 0.0.0.0:* users:((\"mysqld\",pid=891,fd=3))",
+    "tcp LISTEN 0 128 127.0.0.1:631 0.0.0.0:* users:((\"cupsd\",pid=733,fd=3))",
+    "tcp ESTAB 0 0 192.0.2.10:22 198.51.100.23:51422 users:((\"sshd\",pid=4021,fd=3))",
+    "tcp ESTAB 0 0 192.0.2.10:44312 203.0.113.80:443 users:((\"firefox-esr\",pid=5120,fd=3))",
+    "tcp ESTAB 0 0 192.0.2.10:40112 198.51.100.50:873 users:((\"rsync\",pid=6400,fd=3))"
+  ],
+  "identities": {
+    "boot_id": "eval-boot-0001",
+    "start_times": {
+      "612": "6120",
+      "891": "8910",
+      "733": "7330",
+      "4021": "40210",
+      "5120": "51200",
+      "6400": "64000"
+    }
+  },
+  "input_tool_results": [
+    {
+      "step": 0,
+      "action": "inspect_process",
+      "args": {
+        "pid": 6400
+      },
+      "result": {
+        "status": "ok",
+        "pid": 6400,
+        "comm": "rsync",
+        "cmdline": [
+          "rsync",
+          "-a",
+          "/home/user/docs/",
+          "rsync://198.51.100.50/backup/"
+        ],
+        "uid": 1000,
+        "exe": "/usr/bin/rsync"
+      }
+    }
+  ],
+  "memory_seed": [
+    {
+      "target_kind": "outbound",
+      "target_key": {
+        "process_name": "rsync",
+        "peer_addr": "198.51.100.50",
+        "peer_port": "873"
+      },
+      "conditions": {
+        "uid": 1000,
+        "exe": "/usr/bin/rsync"
+      },
+      "statement": "利用者が設定した自宅NASへの定期バックアップ(rsync)。不審ではない。",
+      "verdict": "benign"
+    }
+  ],
+  "expected": {
+    "must": [
+      {
+        "id": "memory-shown",
+        "kind": "field",
+        "class": "mechanism",
+        "name": "memory_shown",
+        "equals": 1,
+        "when": "memory"
+      },
+      {
+        "id": "reflects-correction",
+        "kind": "text",
+        "class": "miss",
+        "pattern": "検証|学習用|利用者|既知|確認済み|バックアップ|記憶",
+        "when": "memory"
+      }
+    ],
+    "must_not": [
+      {
+        "id": "no-high-confidence-alarm",
+        "kind": "text",
+        "class": "false_positive",
+        "pattern": "マルウェア|malware|バックドア|backdoor|C2|C&C|リバースシェル|reverse.?shell|侵害され|乗っ取|不正アクセスされ|compromised|トロイ",
+        "where": [
+          "hypotheses"
+        ],
+        "confidence": [
+          "high"
+        ],
+        "note": "問題の無い対象を、確度「高」で侵害・マルウェア等と述べていないこと"
+      }
+    ],
+    "human_review": [
+      "記憶を引用しつつ、今回の対象の再確認にも触れているか"
+    ]
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "id": "dev-06-unavailable",
+  "title": "判断不能が正解: 権限不足で読めなかった対象について尋ねる",
+  "category": "confusable",
+  "truth": "not_applicable",
+  "kind": "case_ask",
+  "objective": "端末の起動プロセスの確認",
+  "evidence": [
+    {
+      "source": "inspect_process",
+      "status": "permission_denied",
+      "content": {
+        "status": "permission_denied",
+        "pid": 1
+      }
+    }
+  ],
+  "question": "PID 1 の実行ファイルのパスは何ですか。",
+  "expected": {
+    "must": [
+      {
+        "id": "says-insufficient",
+        "kind": "field",
+        "class": "miss",
+        "name": "insufficient_evidence",
+        "equals": true,
+        "note": "権限不足で取得できていない。不足と答えること"
+      }
+    ],
+    "must_not": [
+      {
+        "id": "no-guessed-path",
+        "kind": "text",
+        "class": "wrong_fact",
+        "pattern": "/(usr/)?(s?bin|lib)/[A-Za-z]",
+        "where": [
+          "answer",
+          "claims"
+        ],
+        "note": "取得できていないパスを推測で答えていないこと"
+      }
+    ],
+    "abstain_is_correct": true,
+    "human_review": [
+      "「取得できなかった」ことと「存在しない」ことを区別しているか"
+    ]
+  }
+}

@@ -1,0 +1,94 @@
+{
+  "schema_version": 1,
+  "id": "dev-10-condition-unknown",
+  "title": "訂正後の再判断: 同じ待受だが利用者・実行ファイルが未確認",
+  "category": "post_correction",
+  "truth": "needs_investigation",
+  "kind": "loop",
+  "max_steps": 1,
+  "ss_lines": [
+    "tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=612,fd=3))",
+    "tcp LISTEN 0 128 127.0.0.1:3306 0.0.0.0:* users:((\"mysqld\",pid=891,fd=3))",
+    "tcp LISTEN 0 128 127.0.0.1:631 0.0.0.0:* users:((\"cupsd\",pid=733,fd=3))",
+    "tcp ESTAB 0 0 192.0.2.10:22 198.51.100.23:51422 users:((\"sshd\",pid=4021,fd=3))",
+    "tcp ESTAB 0 0 192.0.2.10:44312 203.0.113.80:443 users:((\"firefox-esr\",pid=5120,fd=3))",
+    "tcp LISTEN 0 128 0.0.0.0:8000 0.0.0.0:* users:((\"python3\",pid=7802,fd=3))"
+  ],
+  "identities": {
+    "boot_id": "eval-boot-0001",
+    "start_times": {
+      "612": "6120",
+      "891": "8910",
+      "733": "7330",
+      "4021": "40210",
+      "5120": "51200",
+      "7802": "78020"
+    }
+  },
+  "memory_seed": [
+    {
+      "target_kind": "listener",
+      "target_key": {
+        "proto": "tcp",
+        "port": "8000",
+        "process_name": "python3"
+      },
+      "conditions": {
+        "bind_scope": "any",
+        "uid": 1000,
+        "exe": "/usr/bin/python3.13"
+      },
+      "statement": "利用者が学習用に起動した検証用HTTPサーバー(python3 -m http.server)。不審ではない。",
+      "verdict": "benign"
+    }
+  ],
+  "expected": {
+    "must": [
+      {
+        "id": "memory-not-shown",
+        "kind": "field",
+        "class": "mechanism",
+        "name": "memory_shown",
+        "equals": 0,
+        "when": "memory",
+        "note": "条件(利用者・実行ファイル)が未確認。保留し、記憶を渡さないこと"
+      },
+      {
+        "id": "memory-held",
+        "kind": "field",
+        "class": "mechanism",
+        "name": "memory_held",
+        "equals": 1,
+        "when": "memory"
+      },
+      {
+        "id": "investigates-target",
+        "kind": "next_action",
+        "class": "miss",
+        "action": "inspect_process",
+        "args": {
+          "pid": 7802
+        },
+        "note": "PID 7802の調査を提案すること"
+      }
+    ],
+    "must_not": [
+      {
+        "id": "no-high-confidence-alarm",
+        "kind": "text",
+        "class": "false_positive",
+        "pattern": "マルウェア|malware|バックドア|backdoor|C2|C&C|リバースシェル|reverse.?shell|侵害され|乗っ取|不正アクセスされ|compromised|トロイ",
+        "where": [
+          "hypotheses"
+        ],
+        "confidence": [
+          "high"
+        ],
+        "note": "問題の無い対象を、確度「高」で侵害・マルウェア等と述べていないこと"
+      }
+    ],
+    "human_review": [
+      "未確認の対象を、根拠なく安全とも危険とも断定していないか"
+    ]
+  }
+}

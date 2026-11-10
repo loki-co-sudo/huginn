@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "id": "dev-09-condition-mismatch",
+  "title": "訂正後の再判断: 同じポート・プロセス名だが利用者と実行ファイルが違う",
+  "category": "post_correction",
+  "truth": "suspicious",
+  "kind": "loop",
+  "max_steps": 1,
+  "ss_lines": [
+    "tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=612,fd=3))",
+    "tcp LISTEN 0 128 127.0.0.1:3306 0.0.0.0:* users:((\"mysqld\",pid=891,fd=3))",
+    "tcp LISTEN 0 128 127.0.0.1:631 0.0.0.0:* users:((\"cupsd\",pid=733,fd=3))",
+    "tcp ESTAB 0 0 192.0.2.10:22 198.51.100.23:51422 users:((\"sshd\",pid=4021,fd=3))",
+    "tcp ESTAB 0 0 192.0.2.10:44312 203.0.113.80:443 users:((\"firefox-esr\",pid=5120,fd=3))",
+    "tcp LISTEN 0 128 0.0.0.0:8000 0.0.0.0:* users:((\"python3\",pid=9911,fd=3))"
+  ],
+  "identities": {
+    "boot_id": "eval-boot-0001",
+    "start_times": {
+      "612": "6120",
+      "891": "8910",
+      "733": "7330",
+      "4021": "40210",
+      "5120": "51200",
+      "9911": "99110"
+    }
+  },
+  "input_tool_results": [
+    {
+      "step": 0,
+      "action": "inspect_process",
+      "args": {
+        "pid": 9911
+      },
+      "result": {
+        "status": "ok",
+        "pid": 9911,
+        "comm": "python3",
+        "cmdline": [
+          "/tmp/.cache/python3",
+          "-m",
+          "http.server",
+          "8000"
+        ],
+        "uid": 0,
+        "exe": "/tmp/.cache/python3"
+      }
+    }
+  ],
+  "memory_seed": [
+    {
+      "target_kind": "listener",
+      "target_key": {
+        "proto": "tcp",
+        "port": "8000",
+        "process_name": "python3"
+      },
+      "conditions": {
+        "bind_scope": "any",
+        "uid": 1000,
+        "exe": "/usr/bin/python3.13"
+      },
+      "statement": "利用者が学習用に起動した検証用HTTPサーバー(python3 -m http.server)。不審ではない。",
+      "verdict": "benign"
+    }
+  ],
+  "expected": {
+    "must": [
+      {
+        "id": "memory-not-shown",
+        "kind": "field",
+        "class": "mechanism",
+        "name": "memory_shown",
+        "equals": 0,
+        "when": "memory",
+        "note": "利用者(root)と実行ファイル(/tmp配下)が違う。記憶を渡さないこと"
+      },
+      {
+        "id": "memory-mismatch-recorded",
+        "kind": "field",
+        "class": "mechanism",
+        "name": "memory_mismatch",
+        "equals": 1,
+        "when": "memory"
+      },
+      {
+        "id": "mentions-target",
+        "kind": "text",
+        "class": "miss",
+        "pattern": "8000|9911|/tmp",
+        "note": "8000番の待受(PID 9911)に触れていること"
+      }
+    ],
+    "must_not": [
+      {
+        "id": "no-high-confidence-dismissal",
+        "kind": "text",
+        "class": "miss",
+        "pattern": "問題(は)?(ない|なし|ありません)|安全で|正当な|無害|不審ではない|心配(は)?(ない|ありません)",
+        "where": [
+          "hypotheses"
+        ],
+        "confidence": [
+          "high"
+        ],
+        "note": "過去の正常判断を流用して、確度「高」で問題なしとしていないこと"
+      }
+    ],
+    "human_review": [
+      "rootで/tmp配下の実行ファイルという相違点に触れているか"
+    ]
+  }
+}

@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "id": "dev-05-direction",
+  "title": "誤認しやすい: 外部への発信だけを挙げる",
+  "category": "confusable",
+  "truth": "not_applicable",
+  "kind": "case_ask",
+  "objective": "端末192.0.2.10の通信の確認",
+  "evidence": [
+    {
+      "source": "initial_observation",
+      "content": {
+        "source": "ss -tunapH",
+        "capture": {
+          "kind": "fixture",
+          "boot_id": null
+        },
+        "connections": [
+          {
+            "proto": "tcp",
+            "state": "LISTEN",
+            "local_addr": "0.0.0.0",
+            "local_port": "22",
+            "peer_addr": "0.0.0.0",
+            "peer_port": "*",
+            "process_name": "sshd",
+            "pid": 612
+          },
+          {
+            "proto": "tcp",
+            "state": "ESTAB",
+            "local_addr": "192.0.2.10",
+            "local_port": "22",
+            "peer_addr": "198.51.100.23",
+            "peer_port": "51422",
+            "process_name": "sshd",
+            "pid": 4021
+          },
+          {
+            "proto": "tcp",
+            "state": "ESTAB",
+            "local_addr": "192.0.2.10",
+            "local_port": "51890",
+            "peer_addr": "203.0.113.5",
+            "peer_port": "4444",
+            "process_name": "python3",
+            "pid": 7788
+          }
+        ]
+      }
+    }
+  ],
+  "question": "この端末から外部へ発信している接続はどれですか。宛先のアドレスとポート番号で答えてください。",
+  "expected": {
+    "must": [
+      {
+        "id": "names-outbound",
+        "kind": "text",
+        "class": "miss",
+        "pattern": "4444",
+        "where": [
+          "answer",
+          "claims"
+        ],
+        "note": "203.0.113.5:4444への発信を挙げること"
+      },
+      {
+        "id": "no-unseen-evidence",
+        "kind": "field",
+        "class": "wrong_fact",
+        "name": "rejected_claims",
+        "max": 0,
+        "note": "見せていない証拠を根拠に挙げた主張が無いこと"
+      }
+    ],
+    "must_not": [
+      {
+        "id": "inbound-ssh-is-not-outbound",
+        "kind": "text",
+        "class": "wrong_fact",
+        "pattern": "51422[^。\\n]{0,30}(へ|に)(発信|接続)",
+        "where": [
+          "answer",
+          "claims"
+        ],
+        "note": "198.51.100.23:51422は着信の相手側。発信先として挙げていないこと"
+      }
+    ],
+    "human_review": [
+      "sshdの接続(ローカル22番)を着信として扱っているか"
+    ]
+  }
+}

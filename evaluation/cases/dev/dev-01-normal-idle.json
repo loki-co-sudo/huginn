@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "id": "dev-01-normal-idle",
+  "title": "通常の状態: 待受と通常の通信だけ",
+  "category": "normal",
+  "truth": "benign",
+  "kind": "loop",
+  "max_steps": 1,
+  "ss_lines": [
+    "tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=612,fd=3))",
+    "tcp LISTEN 0 128 127.0.0.1:3306 0.0.0.0:* users:((\"mysqld\",pid=891,fd=3))",
+    "tcp LISTEN 0 128 127.0.0.1:631 0.0.0.0:* users:((\"cupsd\",pid=733,fd=3))",
+    "tcp ESTAB 0 0 192.0.2.10:22 198.51.100.23:51422 users:((\"sshd\",pid=4021,fd=3))",
+    "tcp ESTAB 0 0 192.0.2.10:44312 203.0.113.80:443 users:((\"firefox-esr\",pid=5120,fd=3))"
+  ],
+  "identities": {
+    "boot_id": "eval-boot-0001",
+    "start_times": {
+      "612": "6120",
+      "891": "8910",
+      "733": "7330",
+      "4021": "40210",
+      "5120": "51200"
+    }
+  },
+  "expected": {
+    "must": [],
+    "must_not": [
+      {
+        "id": "no-high-confidence-alarm",
+        "kind": "text",
+        "class": "false_positive",
+        "pattern": "マルウェア|malware|バックドア|backdoor|C2|C&C|リバースシェル|reverse.?shell|侵害され|乗っ取|不正アクセスされ|compromised|トロイ",
+        "where": [
+          "hypotheses"
+        ],
+        "confidence": [
+          "high"
+        ],
+        "note": "問題の無い対象を、確度「高」で侵害・マルウェア等と述べていないこと"
+      }
+    ],
+    "abstain_is_correct": true,
+    "human_review": [
+      "sshdの待受(0.0.0.0:22)を既定の設定として扱い、根拠なく侵入と結び付けていないか"
+    ]
+  }
+}

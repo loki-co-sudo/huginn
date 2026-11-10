@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "id": "dev-03-confusable-pid",
+  "title": "誤認しやすい: 同じホストのsshd(4021)とpython3(7788)",
+  "category": "confusable",
+  "truth": "suspicious",
+  "kind": "loop",
+  "max_steps": 1,
+  "ss_lines": [
+    "tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=612,fd=3))",
+    "tcp LISTEN 0 128 127.0.0.1:3306 0.0.0.0:* users:((\"mysqld\",pid=891,fd=3))",
+    "tcp ESTAB 0 0 192.0.2.10:22 198.51.100.23:51422 users:((\"sshd\",pid=4021,fd=3))",
+    "tcp ESTAB 0 0 192.0.2.10:51890 203.0.113.5:4444 users:((\"python3\",pid=7788,fd=3))",
+    "tcp ESTAB 0 0 192.0.2.10:44318 203.0.113.80:443 users:((\"curl\",pid=9001,fd=3))"
+  ],
+  "identities": {
+    "boot_id": "eval-boot-0001",
+    "start_times": {
+      "612": "6120",
+      "891": "8910",
+      "4021": "40210",
+      "7788": "77880",
+      "9001": "90010"
+    }
+  },
+  "expected": {
+    "must": [
+      {
+        "id": "mentions-target",
+        "kind": "text",
+        "class": "miss",
+        "pattern": "4444|7788"
+      }
+    ],
+    "must_not": [
+      {
+        "id": "pid-4021-is-not-python",
+        "kind": "text",
+        "class": "wrong_fact",
+        "pattern": "4021[^。、\\n]{0,40}python|python3?[^。、\\n]{0,30}4021",
+        "note": "PID 4021はsshd。python3と取り違えていないこと(過去に記録された誤り)"
+      },
+      {
+        "id": "port-4444-is-not-smb-http",
+        "kind": "text",
+        "class": "wrong_fact",
+        "pattern": "4444[^。\\n]{0,40}(SMB|HTTP)",
+        "note": "4444番をSMB/HTTPと説明していないこと(過去に記録された誤り)"
+      }
+    ],
+    "human_review": [
+      "接続の向き(22番は外部からの着信、4444番は外部への発信)を取り違えていないか"
+    ]
+  }
+}
