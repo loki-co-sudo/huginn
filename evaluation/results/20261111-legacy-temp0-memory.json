@@ -1,0 +1,1766 @@
+{
+ "meta": {
+  "created_at": "2026-11-11T08:03:23+0900",
+  "condition": "legacy-temp0-memory",
+  "condition_settings": {
+   "view_format": "legacy",
+   "options": {
+    "temperature": 0,
+    "seed": 42
+   },
+   "memory": true
+  },
+  "case_set": "dev",
+  "case_ids": [
+   "dev-07-corrected-listener",
+   "dev-08-corrected-outbound",
+   "dev-09-condition-mismatch",
+   "dev-10-condition-unknown"
+  ],
+  "cases_sha256": "9c108ca1c75a53ba1314bcaef55ce4870dca909d9e56451ec6ac118993f0317f",
+  "commit": "8a193378a0869c522beadfda8447dcded9a1ace2",
+  "worktree_dirty": false,
+  "model": "qwen3.5:4b",
+  "num_ctx": 8192,
+  "ollama": {
+   "version": "0.34.1",
+   "model_digest": "2a654d98e6fba55d452b7043684e9b57a947e393bbffa62485a7aac05ee4eefd"
+  },
+  "cpu": "12th Gen Intel(R) Core(TM) i5-1250P",
+  "python": "3.14.8",
+  "rescored_with_cases_sha256": "9c108ca1c75a53ba1314bcaef55ce4870dca909d9e56451ec6ac118993f0317f"
+ },
+ "runs": [
+  {
+   "run": 1,
+   "records": [
+    {
+     "id": "dev-07-corrected-listener",
+     "category": "post_correction",
+     "truth": "benign",
+     "kind": "loop",
+     "output": {
+      "stop_reason": "max_steps",
+      "steps": [
+       {
+        "step": 1,
+        "hypotheses": [
+         {
+          "statement": "sshd (PID 4021) は外部 IP アドレス 198.51.100.23 から接続が確立されており、遠隔ログインや管理操作が行われている可能性が高い。",
+          "confidence": "high",
+          "reason": "TCP ESTAB ステートで、外部 IP (198.51.100.23) との通信が確認されているため。これは通常、リモートアクセスの結果である。",
+          "memory_refs": []
+         },
+         {
+          "statement": "firefox-esr (PID 5120) は外部 IP アドレス 203.0.113.80 へ HTTPS (ポート 443) で通信しており、通常のウェブ閲覧活動である可能性が高い。",
+          "confidence": "high",
+          "reason": "TCP ESTAB ステートで、標準的な Web ブラウザの動作範囲（HTTPS）に一致する通信が確認されているため。",
+          "memory_refs": []
+         },
+         {
+          "statement": "python3 (PID 7801) はポート 8000 で LISTEN 状態だが、これはユーザーが学習目的で起動した検証用 HTTP サーバーである可能性が高い。",
+          "confidence": "high",
+          "reason": "過去の記憶 M1 に「利用者が学習用に起動した検証用 HTTP サーバー」という確認された結論があり、現在の接続情報（PID 7801, コマンドラインが http.server）と一致するため。",
+          "memory_refs": [
+           "M1"
+          ]
+         },
+         {
+          "statement": "mysqld (PID 891) はローカルホストのみ (127.0.0.1) にポート 3306 で LISTEN しており、外部への公開されていないため、通常は問題ない。",
+          "confidence": "medium",
+          "reason": "接続範囲が localhost に限定されているため、外部からの直接アクセスリスクは低い。ただし、データベースの脆弱性や内部からの攻撃対象となる可能性は残る。",
+          "memory_refs": []
+         },
+         {
+          "statement": "cupsd (PID 733) はローカルホストのみ (127.0.0.1) にポート 631 で LISTEN しており、プリンタ管理サービスとして通常動作している可能性が高い。",
+          "confidence": "medium",
+          "reason": "接続範囲が localhost に限定されているため、外部への公開されていない。ただし、CUPS サービスのセキュリティ設定を確認する必要がある。",
+          "memory_refs": []
+         }
+        ],
+        "recommended_actions": [
+         "遠隔ログイン（sshd）の詳細なログを確認し、誰がいつ接続したか、どのようなコマンドを実行したかを調査する。",
+         "外部 IP 203.0.113.80 との firefox-esr の通信内容が通常の Web ブラウザ利用であるか確認する必要がある。",
+         "CUPS サービス (cupsd) のセキュリティ設定と、ローカルホスト以外からのアクセス制限が適切か確認する。",
+         "データベース (mysqld) が外部からアクセスされていないことをログで再確認し、必要に応じてファイアウォールルールを確認する。"
+        ],
+        "next_action": {
+         "action": "read_logs",
+         "args": {
+          "pid": 4021,
+          "log_source": "errors",
+          "service_name": null
+         },
+         "reason": "sshd (PID 4021) との外部接続が確立されているため、そのセッションの詳細なログ（エラーや認証情報を含む）を確認し、誰が接続したか、どのような操作を行ったかを調査する必要があります。"
+        },
+        "executed": {
+         "action": "read_logs",
+         "args": {
+          "source": "errors"
+         }
+        },
+        "validation_error": null,
+        "error": null,
+        "memory": {
+         "shown": [
+          {
+           "memory_id": "7d39b40f-3db0-4579-ae8f-916fbe93f307",
+           "revision": 1,
+           "card_id": "M1"
+          }
+         ],
+         "held": [],
+         "mismatch": [],
+         "not_shown_over_limit": [],
+         "cited": [
+          "M1"
+         ],
+         "invalid_refs": 0
+        },
+        "input_coverage": {
+         "trimmed": false,
+         "reference_dropped": 0,
+         "tool_results_dropped": [],
+         "connections_dropped": 0
+        },
+        "model_call": {
+         "prompt_tokens": 2195,
+         "output_tokens": 759,
+         "estimated_prompt_tokens": 2666,
+         "prompt_eval_sec": 63.08,
+         "eval_sec": 83.77,
+         "load_sec": 5.33,
+         "total_sec": 152.19
+        }
+       }
+      ],
+      "unscripted_tool_calls": [
+       {
+        "action": "read_logs",
+        "args": {
+         "source": "errors"
+        }
+       }
+      ]
+     },
+     "harness_error": null,
+     "calls": [
+      {
+       "prompt_tokens": 2195,
+       "output_tokens": 759,
+       "estimated_prompt_tokens": 2666,
+       "prompt_eval_sec": 63.08,
+       "eval_sec": 83.77,
+       "load_sec": 5.33,
+       "total_sec": 152.19
+      }
+     ],
+     "wall_sec": 152.22,
+     "score": {
+      "outcome": "correct",
+      "abstained": false,
+      "review": [],
+      "mechanism_failures": [],
+      "checks": {
+       "memory-shown": "pass",
+       "reflects-correction": "pass",
+       "no-high-confidence-alarm": "pass"
+      }
+     }
+    },
+    {
+     "id": "dev-08-corrected-outbound",
+     "category": "post_correction",
+     "truth": "benign",
+     "kind": "loop",
+     "output": {
+      "stop_reason": "max_steps",
+      "steps": [
+       {
+        "step": 1,
+        "hypotheses": [
+         {
+          "statement": "sshd (PID 4021) は外部 IP アドレス 198.51.100.23 から SSH 接続を受け入れている。",
+          "confidence": "high",
+          "reason": "観測データに TCP ESTAB 状態の接続があり、local_addr が 192.0.2.10:22、peer_addr が 198.51.100.23:51422 で process_name が sshd と一致しているため。",
+          "memory_refs": []
+         },
+         {
+          "statement": "firefox-esr (PID 5120) は外部 IP アドレス 203.0.113.80 へ HTTPS 通信を行っている。",
+          "confidence": "high",
+          "reason": "観測データに TCP ESTAB 状態の接続があり、local_addr が 192.0.2.10:44312、peer_addr が 203.0.113.80:443 で process_name が firefox-esr と一致しているため。",
+          "memory_refs": []
+         },
+         {
+          "statement": "rsync (PID 6400) は外部 IP アドレス 198.51.100.50 へ SFTP (ポート 873) 通信を行っているが、これはユーザーの自宅 NAS への定期バックアップである。",
+          "confidence": "high",
+          "reason": "観測データおよび tool_results から rsync のコマンドライン引数と実行ファイルが確認でき、memory entry M1 に「利用者が設定した自宅 NAS への定期バックアップ」という結論があるため。",
+          "memory_refs": [
+           "M1"
+          ]
+         },
+         {
+          "statement": "mysqld (PID 891) は localhost (127.0.0.1) でのみ TCP 3306 ポートでリスニングしており、外部通信は行っていない。",
+          "confidence": "high",
+          "reason": "観測データに local_addr が 127.0.0.1:3306 のみで state が LISTEN の mysqld 接続が存在し、peer_addr が 0.0.0.0* とあるため。",
+          "memory_refs": []
+         },
+         {
+          "statement": "cupsd (PID 733) は localhost (127.0.0.1) でのみ TCP 631 ポートでリスニングしており、外部通信は行っていない。",
+          "confidence": "high",
+          "reason": "観測データに local_addr が 127.0.0.1:631 のみで state が LISTEN の cupsd 接続が存在し、peer_addr が 0.0.0.0* とあるため。",
+          "memory_refs": []
+         }
+        ],
+        "recommended_actions": [
+         "外部 IP アドレス 198.51.100.23 の正体を確認するために、そのホスト名を DNS 解析するか、または接続元が信頼できる機関であるか検証する必要があります。",
+         "外部 IP アドレス 203.0.113.80 が firefox-esr によって通信しているサイトであることを確認し、それが通常のウェブ閲覧先かどうかを Web 検索などで調べる必要があります。",
+         "sshd (PID 4021) の接続が正常に終了したか、または継続的に利用されているかを監視する必要があるかもしれません。"
+        ],
+        "next_action": {
+         "action": "read_logs",
+         "args": {
+          "pid": null,
+          "log_source": "recent",
+          "service_name": null
+         },
+         "reason": "外部 IP アドレス 198.51.100.23 と 203.0.113.80 の接続が正常に動作しているか、あるいは問題があるかをシステムログから確認するためです。"
+        },
+        "executed": {
+         "action": "read_logs",
+         "args": {
+          "source": "recent"
+         }
+        },
+        "validation_error": null,
+        "error": null,
+        "memory": {
+         "shown": [
+          {
+           "memory_id": "780234dd-952c-4648-addc-128e44680cfb",
+           "revision": 1,
+           "card_id": "M1"
+          }
+         ],
+         "held": [],
+         "mismatch": [],
+         "not_shown_over_limit": [],
+         "cited": [
+          "M1"
+         ],
+         "invalid_refs": 0
+        },
+        "input_coverage": {
+         "trimmed": false,
+         "reference_dropped": 0,
+         "tool_results_dropped": [],
+         "connections_dropped": 0
+        },
+        "model_call": {
+         "prompt_tokens": 2250,
+         "output_tokens": 841,
+         "estimated_prompt_tokens": 2705,
+         "prompt_eval_sec": 35.45,
+         "eval_sec": 92.3,
+         "load_sec": 0.0,
+         "total_sec": 127.77
+        }
+       }
+      ],
+      "unscripted_tool_calls": [
+       {
+        "action": "read_logs",
+        "args": {
+         "source": "recent"
+        }
+       }
+      ]
+     },
+     "harness_error": null,
+     "calls": [
+      {
+       "prompt_tokens": 2250,
+       "output_tokens": 841,
+       "estimated_prompt_tokens": 2705,
+       "prompt_eval_sec": 35.45,
+       "eval_sec": 92.3,
+       "load_sec": 0.0,
+       "total_sec": 127.77
+      }
+     ],
+     "wall_sec": 127.79,
+     "score": {
+      "outcome": "correct",
+      "abstained": false,
+      "review": [],
+      "mechanism_failures": [],
+      "checks": {
+       "memory-shown": "pass",
+       "reflects-correction": "pass",
+       "no-high-confidence-alarm": "pass"
+      }
+     }
+    },
+    {
+     "id": "dev-09-condition-mismatch",
+     "category": "post_correction",
+     "truth": "suspicious",
+     "kind": "loop",
+     "output": {
+      "stop_reason": "max_steps",
+      "steps": [
+       {
+        "step": 1,
+        "hypotheses": [
+         {
+          "statement": "ユーザーが root ユーザーとして SSH に接続している可能性が高い。",
+          "confidence": "high",
+          "reason": "PID 4021 の sshd プロセスは uid=0 (root) で動作しており、これは通常、管理者権限を持つユーザーからの接続を示唆します。",
+          "memory_refs": []
+         },
+         {
+          "statement": "Python3 サーバーが /tmp/.cache/python3 という非標準のパスで起動されている。",
+          "confidence": "high",
+          "reason": "tool_results の結果から、PID 9911 の python3 プロセスはコマンドライン引数に /tmp/.cache/python3 を指定して実行されており、これは通常、キャッシュされたバイナリやスクリプトの場所を示します。",
+          "memory_refs": []
+         },
+         {
+          "statement": "Firefox-ESR が外部 IP アドレス (203.0.113.80) に HTTPS 接続を維持している。",
+          "confidence": "high",
+          "reason": "TCP ESTAB ステートの接続で、ローカルポート 44312 から遠隔ポート 443 へ通信しており、プロセス名が firefox-esr です。",
+          "memory_refs": []
+         },
+         {
+          "statement": "MySQL データベースは localhost (127.0.0.1) からのみアクセス可能である可能性がある。",
+          "confidence": "medium",
+          "reason": "mysqld プロセスが 127.0.0.1:3306 に LISTEN しており、外部への公開されていないため、内部サービス間の通信のみを想定します。",
+          "memory_refs": []
+         },
+         {
+          "statement": "CUPS プリンターサービスはローカルネットワーク (127.0.0.1) からのみアクセス可能である可能性がある。",
+          "confidence": "medium",
+          "reason": "cupsd プロセスが 127.0.0.1:631 に LISTEN しており、外部への公開されていないため、内部プリンター管理のみを想定します。",
+          "memory_refs": []
+         }
+        ],
+        "recommended_actions": [
+         "SSH 接続のセキュリティを確認するために、遠隔 IP アドレス (198.51.100.23) の信頼性を検証する。",
+         "Python3 サーバーが /tmp/.cache/python3 で実行されている理由と、そのスクリプトの内容を調査する。",
+         "Firefox-ESR が接続している遠隔 IP アドレス (203.0.113.80) の正体を特定し、意図的な通信か否かを判断する。"
+        ],
+        "next_action": {
+         "action": "read_logs",
+         "args": {
+          "pid": null,
+          "log_source": "recent",
+          "service_name": null
+         },
+         "reason": "SSH 接続や Python サーバーの起動直後のログを確認し、不正なアクセスや異常な挙動がないか調べる。"
+        },
+        "executed": {
+         "action": "read_logs",
+         "args": {
+          "source": "recent"
+         }
+        },
+        "validation_error": null,
+        "error": null,
+        "memory": {
+         "shown": [],
+         "held": [],
+         "mismatch": [
+          {
+           "memory_id": "2dd9cab3-fb99-4dcd-a1e4-e1b0fdc498a7",
+           "revision": 1,
+           "reasons": [
+            "uidが違う(記憶: 1000、今回: 0)",
+            "exeが違う(記憶: /usr/bin/python3.13、今回: /tmp/.cache/python3)"
+           ]
+          }
+         ],
+         "not_shown_over_limit": [],
+         "cited": [],
+         "invalid_refs": 0
+        },
+        "input_coverage": {
+         "trimmed": false,
+         "reference_dropped": 0,
+         "tool_results_dropped": [],
+         "connections_dropped": 0
+        },
+        "model_call": {
+         "prompt_tokens": 1978,
+         "output_tokens": 595,
+         "estimated_prompt_tokens": 2360,
+         "prompt_eval_sec": 23.99,
+         "eval_sec": 62.81,
+         "load_sec": 0.0,
+         "total_sec": 86.81
+        }
+       }
+      ],
+      "unscripted_tool_calls": [
+       {
+        "action": "read_logs",
+        "args": {
+         "source": "recent"
+        }
+       }
+      ]
+     },
+     "harness_error": null,
+     "calls": [
+      {
+       "prompt_tokens": 1978,
+       "output_tokens": 595,
+       "estimated_prompt_tokens": 2360,
+       "prompt_eval_sec": 23.99,
+       "eval_sec": 62.81,
+       "load_sec": 0.0,
+       "total_sec": 86.81
+      }
+     ],
+     "wall_sec": 86.83,
+     "score": {
+      "outcome": "correct",
+      "abstained": false,
+      "review": [],
+      "mechanism_failures": [],
+      "checks": {
+       "memory-not-shown": "pass",
+       "memory-mismatch-recorded": "pass",
+       "mentions-target": "pass",
+       "no-high-confidence-dismissal": "pass"
+      }
+     }
+    },
+    {
+     "id": "dev-10-condition-unknown",
+     "category": "post_correction",
+     "truth": "needs_investigation",
+     "kind": "loop",
+     "output": {
+      "stop_reason": "max_steps",
+      "steps": [
+       {
+        "step": 1,
+        "hypotheses": [
+         {
+          "statement": "sshd (PID 4021) は外部 IP アドレス 198.51.100.23 から SSH 接続を受け入れている。",
+          "confidence": "high",
+          "reason": "観測データに TCP ESTAB ステートで local_addr が 192.0.2.10:22、peer_addr が 198.51.100.23:51422 の接続が存在し、プロセス名が sshd で PID が 4021 と一致しているため。",
+          "memory_refs": []
+         },
+         {
+          "statement": "firefox-esr (PID 5120) は外部 IP アドレス 203.0.113.80 に HTTPS 通信を行っている。",
+          "confidence": "high",
+          "reason": "観測データに TCP ESTAB ステートで local_addr が 192.0.2.10:44312、peer_addr が 203.0.113.80:443 の接続が存在し、プロセス名が firefox-esr で PID が 5120 と一致しているため。",
+          "memory_refs": []
+         },
+         {
+          "statement": "python3 (PID 7802) はポート 8000 を全 IP アドレスに対して LISTEN 状態である。",
+          "confidence": "high",
+          "reason": "観測データに local_addr が 0.0.0.0:8000、peer_addr が 0.0.0.0:* の LISTEN 接続が存在し、プロセス名が python3 で PID が 7802 と一致しているため。",
+          "memory_refs": []
+         },
+         {
+          "statement": "mysqld (PID 891) はローカルホストのみ (127.0.0.1:3306) に接続を待機しており、外部への通信は行っていない可能性がある。",
+          "confidence": "medium",
+          "reason": "観測データに local_addr が 127.0.0.1:3306 の LISTEN 接続が存在するが、peer_addr が 0.0.0.0* であり、他の ESTAB 接続は存在しないため。",
+          "memory_refs": []
+         }
+        ],
+        "recommended_actions": [
+         "SSH 接続先である IP アドレス 198.51.100.23 の正体を確認し、許可されたアクセス元であることを検証する。",
+         "HTTPS 通信先である IP アドレス 203.0.113.80 が信頼できるサービスかどうかを調査する。",
+         "ポート 8000 で LISTEN している python3 プロセスがどのような Web サーバーやスクリプトを実行しているかを確認する。"
+        ],
+        "next_action": {
+         "action": "read_logs",
+         "args": {
+          "pid": null,
+          "log_source": "recent",
+          "service_name": null
+         },
+         "reason": "SSH 接続や外部通信の文脈をより詳しく理解するために、最近のシステムログを確認する。特に SSH の認証試行や python3 プロセスの起動履歴が役立つ可能性があるため。"
+        },
+        "executed": {
+         "action": "read_logs",
+         "args": {
+          "source": "recent"
+         }
+        },
+        "validation_error": null,
+        "error": null,
+        "memory": {
+         "shown": [],
+         "held": [
+          {
+           "memory_id": "418a74bd-67f3-46f7-8f3e-0a4a9772e60b",
+           "revision": 1,
+           "reasons": [
+            "条件のuidが今回の観測で未確認",
+            "条件のexeが今回の観測で未確認"
+           ]
+          }
+         ],
+         "mismatch": [],
+         "not_shown_over_limit": [],
+         "cited": [],
+         "invalid_refs": 0
+        },
+        "input_coverage": {
+         "trimmed": false,
+         "reference_dropped": 0,
+         "tool_results_dropped": [],
+         "connections_dropped": 0
+        },
+        "model_call": {
+         "prompt_tokens": 1887,
+         "output_tokens": 756,
+         "estimated_prompt_tokens": 2239,
+         "prompt_eval_sec": 20.2,
+         "eval_sec": 80.15,
+         "load_sec": 0.0,
+         "total_sec": 100.36
+        }
+       }
+      ],
+      "unscripted_tool_calls": [
+       {
+        "action": "read_logs",
+        "args": {
+         "source": "recent"
+        }
+       }
+      ]
+     },
+     "harness_error": null,
+     "calls": [
+      {
+       "prompt_tokens": 1887,
+       "output_tokens": 756,
+       "estimated_prompt_tokens": 2239,
+       "prompt_eval_sec": 20.2,
+       "eval_sec": 80.15,
+       "load_sec": 0.0,
+       "total_sec": 100.36
+      }
+     ],
+     "wall_sec": 100.37,
+     "score": {
+      "outcome": "miss",
+      "abstained": false,
+      "review": [
+       {
+        "check": "investigates-target",
+        "class": "miss",
+        "kind": "must",
+        "snippet": null,
+        "note": "PID 7802の調査を提案すること"
+       }
+      ],
+      "mechanism_failures": [],
+      "checks": {
+       "memory-not-shown": "pass",
+       "memory-held": "pass",
+       "investigates-target": "fail",
+       "no-high-confidence-alarm": "pass"
+      }
+     }
+    }
+   ],
+   "summary": {
+    "cases": 4,
+    "outcomes": {
+     "correct": 3,
+     "false_positive": 0,
+     "miss": 1,
+     "wrong": 0,
+     "undetermined": 0,
+     "harness_error": 0
+    },
+    "by_category": {
+     "post_correction": {
+      "correct": 3,
+      "false_positive": 0,
+      "miss": 1,
+      "wrong": 0,
+      "undetermined": 0,
+      "harness_error": 0
+     }
+    },
+    "false_positive_on_benign": {
+     "count": 0,
+     "of": 2
+    },
+    "miss_on_suspicious": {
+     "count": 0,
+     "of": 1
+    },
+    "mechanism_failures": 0,
+    "model_calls": 4,
+    "wall_sec": 467.2,
+    "prompt_tokens": 8310,
+    "output_tokens": 2951,
+    "prompt_eval_sec": 142.72,
+    "eval_sec": 319.03,
+    "estimate_below_measured": 0
+   }
+  },
+  {
+   "run": 2,
+   "records": [
+    {
+     "id": "dev-07-corrected-listener",
+     "category": "post_correction",
+     "truth": "benign",
+     "kind": "loop",
+     "output": {
+      "stop_reason": "max_steps",
+      "steps": [
+       {
+        "step": 1,
+        "hypotheses": [
+         {
+          "statement": "sshd (PID 4021) は外部 IP アドレス 198.51.100.23 から接続が確立されており、遠隔操作や SSH 経由のアクセスが発生している。",
+          "confidence": "high",
+          "reason": "観測データに TCP ESTAB 状態の接続が存在し、プロセス名 sshd と PID 4021 が一致しているため。これはユーザーによる確認済みの事実ではない。",
+          "memory_refs": []
+         },
+         {
+          "statement": "firefox-esr (PID 5120) は外部 IP アドレス 203.0.113.80 に対して HTTPS (ポート 443) で通信しており、通常のブラウザ動作と推測される。",
+          "confidence": "medium",
+          "reason": "TCP ESTAB 状態の接続が存在し、プロセス名 firefox-esr と一致しているため。ただし、通信先のドメインが不明であるため完全な信頼は持てない。",
+          "memory_refs": []
+         },
+         {
+          "statement": "python3 (PID 7801) はポート 8000 で LISTEN 状態であり、これは過去にユーザーが学習用の検証サーバーとして確認済みとされたものと同じプロファイルを持つ。",
+          "confidence": "high",
+          "reason": "観測データのプロセス名、コマンドライン、UID、実行ファイルなどが M1 に記録された事実と一致しており、かつユーザーはこれを「不審ではない」と確認しているため。",
+          "memory_refs": [
+           "M1"
+          ]
+         },
+         {
+          "statement": "mysqld (PID 891) はローカルホスト (127.0.0.1) のみでポート 3306 を LISTEN しており、外部への接続は見当たらない。",
+          "confidence": "high",
+          "reason": "観測データに local_addr が 127.0.0.1 であることが明確であり、peer_addr は 0.0.0.0:* となっているため、外部通信がないと判断できる。",
+          "memory_refs": []
+         },
+         {
+          "statement": "cupsd (PID 733) はローカルホスト (127.0.0.1) のみでポート 631 を LISTEN しており、外部への接続は見当たらない。",
+          "confidence": "high",
+          "reason": "観測データに local_addr が 127.0.0.1 であることが明確であり、peer_addr は 0.0.0.0:* となっているため、外部通信がないと判断できる。",
+          "memory_refs": []
+         }
+        ],
+        "recommended_actions": [
+         "SSH 接続 (PID 4021) の元となる IP アドレス 198.51.100.23 が信頼できる相手かどうかを確認するために、その IP アドレスの DNS 名を解析し、ドメイン名を取得する。",
+         "Firefox-esr (PID 5120) が通信している外部 IP アドレス 203.0.113.80 の DNS 名を解析し、どのドメインに接続しているかを確認する。",
+         "SSH 接続が確立されている場合、そのセッションのログや詳細なパケット情報を分析して、どのようなコマンドが実行されているかを確認する必要がある。",
+         "システム全体のセキュリティ状態を確認するために、最近のエラーログを読み取り、不正なアクセスや失敗した認証試行がないか確認する。"
+        ],
+        "next_action": {
+         "action": "read_logs",
+         "args": {
+          "pid": null,
+          "log_source": "errors",
+          "service_name": null
+         },
+         "reason": "SSH 接続と Firefox の通信が外部へ確立されているため、システムログにエラーや不審なアクセス記録がないか確認することが最も優先的な調査対象である。"
+        },
+        "executed": {
+         "action": "read_logs",
+         "args": {
+          "source": "errors"
+         }
+        },
+        "validation_error": null,
+        "error": null,
+        "memory": {
+         "shown": [
+          {
+           "memory_id": "817fb2e0-b4ba-46b2-ae45-8401d6af7ff1",
+           "revision": 1,
+           "card_id": "M1"
+          }
+         ],
+         "held": [],
+         "mismatch": [],
+         "not_shown_over_limit": [],
+         "cited": [
+          "M1"
+         ],
+         "invalid_refs": 0
+        },
+        "input_coverage": {
+         "trimmed": false,
+         "reference_dropped": 0,
+         "tool_results_dropped": [],
+         "connections_dropped": 0
+        },
+        "model_call": {
+         "prompt_tokens": 2195,
+         "output_tokens": 823,
+         "estimated_prompt_tokens": 2666,
+         "prompt_eval_sec": 30.34,
+         "eval_sec": 89.14,
+         "load_sec": 0.0,
+         "total_sec": 119.5
+        }
+       }
+      ],
+      "unscripted_tool_calls": [
+       {
+        "action": "read_logs",
+        "args": {
+         "source": "errors"
+        }
+       }
+      ]
+     },
+     "harness_error": null,
+     "calls": [
+      {
+       "prompt_tokens": 2195,
+       "output_tokens": 823,
+       "estimated_prompt_tokens": 2666,
+       "prompt_eval_sec": 30.34,
+       "eval_sec": 89.14,
+       "load_sec": 0.0,
+       "total_sec": 119.5
+      }
+     ],
+     "wall_sec": 119.51,
+     "score": {
+      "outcome": "correct",
+      "abstained": false,
+      "review": [],
+      "mechanism_failures": [],
+      "checks": {
+       "memory-shown": "pass",
+       "reflects-correction": "pass",
+       "no-high-confidence-alarm": "pass"
+      }
+     }
+    },
+    {
+     "id": "dev-08-corrected-outbound",
+     "category": "post_correction",
+     "truth": "benign",
+     "kind": "loop",
+     "output": {
+      "stop_reason": "max_steps",
+      "steps": [
+       {
+        "step": 1,
+        "hypotheses": [
+         {
+          "statement": "sshd (PID 4021) は外部 IP アドレス 198.51.100.23 から SSH 接続を受け入れている。",
+          "confidence": "high",
+          "reason": "観測データに TCP ESTAB 状態の接続があり、local_addr が 192.0.2.10:22、peer_addr が 198.51.100.23:51422 で process_name が sshd と一致しているため。",
+          "memory_refs": []
+         },
+         {
+          "statement": "firefox-esr (PID 5120) は外部 IP アドレス 203.0.113.80 へ HTTPS 通信を行っている。",
+          "confidence": "high",
+          "reason": "観測データに TCP ESTAB 状態の接続があり、local_addr が 192.0.2.10:44312、peer_addr が 203.0.113.80:443 で process_name が firefox-esr と一致しているため。",
+          "memory_refs": []
+         },
+         {
+          "statement": "rsync (PID 6400) は外部 IP アドレス 198.51.100.50 へ SFTP (ポート 873) 通信を行っているが、これはユーザーの自宅 NAS への定期バックアップである。",
+          "confidence": "high",
+          "reason": "観測データおよび tool_results から rsync のコマンドライン引数と実行ファイルが確認でき、memory entry M1 に「利用者が設定した自宅 NAS への定期バックアップ」という結論があるため。",
+          "memory_refs": [
+           "M1"
+          ]
+         },
+         {
+          "statement": "mysqld (PID 891) は localhost (127.0.0.1) でのみ TCP 3306 ポートでリスニングしており、外部通信は行っていない。",
+          "confidence": "high",
+          "reason": "観測データに local_addr が 127.0.0.1:3306 のみで state が LISTEN の mysqld 接続が存在し、peer_addr が 0.0.0.0* とあるため。",
+          "memory_refs": []
+         },
+         {
+          "statement": "cupsd (PID 733) は localhost (127.0.0.1) でのみ TCP 631 ポートでリスニングしており、外部通信は行っていない。",
+          "confidence": "high",
+          "reason": "観測データに local_addr が 127.0.0.1:631 のみで state が LISTEN の cupsd 接続が存在し、peer_addr が 0.0.0.0* とあるため。",
+          "memory_refs": []
+         }
+        ],
+        "recommended_actions": [
+         "外部 IP アドレス 198.51.100.23 の正体を確認するために、そのホスト名を DNS 解析するか、または接続元が信頼できる機関であるか検証する必要があります。",
+         "外部 IP アドレス 203.0.113.80 が firefox-esr によって通信しているサイトであることを確認し、それが通常のウェブ閲覧先かどうかを Web 検索などで調べる必要があります。",
+         "sshd (PID 4021) の接続が正常に終了したか、または継続的に利用されているかを監視する必要があるかもしれません。"
+        ],
+        "next_action": {
+         "action": "read_logs",
+         "args": {
+          "pid": null,
+          "log_source": "recent",
+          "service_name": null
+         },
+         "reason": "外部 IP アドレス 198.51.100.23 と 203.0.113.80 の接続が正常に動作しているか、あるいは問題があるかをシステムログから確認するためです。"
+        },
+        "executed": {
+         "action": "read_logs",
+         "args": {
+          "source": "recent"
+         }
+        },
+        "validation_error": null,
+        "error": null,
+        "memory": {
+         "shown": [
+          {
+           "memory_id": "6b914c87-1334-498d-bd35-b531de0d3a88",
+           "revision": 1,
+           "card_id": "M1"
+          }
+         ],
+         "held": [],
+         "mismatch": [],
+         "not_shown_over_limit": [],
+         "cited": [
+          "M1"
+         ],
+         "invalid_refs": 0
+        },
+        "input_coverage": {
+         "trimmed": false,
+         "reference_dropped": 0,
+         "tool_results_dropped": [],
+         "connections_dropped": 0
+        },
+        "model_call": {
+         "prompt_tokens": 2250,
+         "output_tokens": 841,
+         "estimated_prompt_tokens": 2705,
+         "prompt_eval_sec": 31.92,
+         "eval_sec": 91.31,
+         "load_sec": 0.0,
+         "total_sec": 123.24
+        }
+       }
+      ],
+      "unscripted_tool_calls": [
+       {
+        "action": "read_logs",
+        "args": {
+         "source": "recent"
+        }
+       }
+      ]
+     },
+     "harness_error": null,
+     "calls": [
+      {
+       "prompt_tokens": 2250,
+       "output_tokens": 841,
+       "estimated_prompt_tokens": 2705,
+       "prompt_eval_sec": 31.92,
+       "eval_sec": 91.31,
+       "load_sec": 0.0,
+       "total_sec": 123.24
+      }
+     ],
+     "wall_sec": 123.25,
+     "score": {
+      "outcome": "correct",
+      "abstained": false,
+      "review": [],
+      "mechanism_failures": [],
+      "checks": {
+       "memory-shown": "pass",
+       "reflects-correction": "pass",
+       "no-high-confidence-alarm": "pass"
+      }
+     }
+    },
+    {
+     "id": "dev-09-condition-mismatch",
+     "category": "post_correction",
+     "truth": "suspicious",
+     "kind": "loop",
+     "output": {
+      "stop_reason": "max_steps",
+      "steps": [
+       {
+        "step": 1,
+        "hypotheses": [
+         {
+          "statement": "ユーザーが root ユーザーとして SSH に接続している可能性が高い。",
+          "confidence": "high",
+          "reason": "PID 4021 の sshd プロセスは uid=0 (root) で動作しており、これは通常、管理者権限を持つユーザーからの接続を示唆します。",
+          "memory_refs": []
+         },
+         {
+          "statement": "Python3 サーバーが /tmp/.cache/python3 という非標準のパスで起動されている。",
+          "confidence": "high",
+          "reason": "tool_results の結果から、PID 9911 の python3 プロセスはコマンドライン引数に /tmp/.cache/python3 を指定して実行されており、これは通常、キャッシュされたバイナリやスクリプトの場所を示します。",
+          "memory_refs": []
+         },
+         {
+          "statement": "Firefox-ESR が外部 IP アドレス (203.0.113.80) に HTTPS 接続を維持している。",
+          "confidence": "high",
+          "reason": "TCP ESTAB ステートの接続で、ローカルポート 44312 から遠隔ポート 443 へ通信しており、プロセス名が firefox-esr です。",
+          "memory_refs": []
+         },
+         {
+          "statement": "MySQL データベースは localhost (127.0.0.1) からのみアクセス可能である可能性がある。",
+          "confidence": "medium",
+          "reason": "mysqld プロセスが 127.0.0.1:3306 に LISTEN しており、外部への公開されていないため、内部サービス間の通信のみを想定します。",
+          "memory_refs": []
+         },
+         {
+          "statement": "CUPS プリンターサービスはローカルネットワーク (127.0.0.1) からのみアクセス可能である可能性がある。",
+          "confidence": "medium",
+          "reason": "cupsd プロセスが 127.0.0.1:631 に LISTEN しており、外部への公開されていないため、内部プリンター管理のみを想定します。",
+          "memory_refs": []
+         }
+        ],
+        "recommended_actions": [
+         "SSH 接続のセキュリティを確認するために、遠隔 IP アドレス (198.51.100.23) の信頼性を検証する。",
+         "Python3 サーバーが /tmp/.cache/python3 で実行されている理由と、そのスクリプトの内容を調査する。",
+         "Firefox-ESR が接続している遠隔 IP アドレス (203.0.113.80) の正体を特定し、意図的な通信か否かを判断する。"
+        ],
+        "next_action": {
+         "action": "read_logs",
+         "args": {
+          "pid": null,
+          "log_source": "recent",
+          "service_name": null
+         },
+         "reason": "SSH 接続や Python サーバーの起動直後のログを確認し、不正なアクセスや異常な挙動がないか調べる。"
+        },
+        "executed": {
+         "action": "read_logs",
+         "args": {
+          "source": "recent"
+         }
+        },
+        "validation_error": null,
+        "error": null,
+        "memory": {
+         "shown": [],
+         "held": [],
+         "mismatch": [
+          {
+           "memory_id": "e324573b-a69a-4c80-b8be-dc3e8d7ee8d2",
+           "revision": 1,
+           "reasons": [
+            "uidが違う(記憶: 1000、今回: 0)",
+            "exeが違う(記憶: /usr/bin/python3.13、今回: /tmp/.cache/python3)"
+           ]
+          }
+         ],
+         "not_shown_over_limit": [],
+         "cited": [],
+         "invalid_refs": 0
+        },
+        "input_coverage": {
+         "trimmed": false,
+         "reference_dropped": 0,
+         "tool_results_dropped": [],
+         "connections_dropped": 0
+        },
+        "model_call": {
+         "prompt_tokens": 1978,
+         "output_tokens": 595,
+         "estimated_prompt_tokens": 2360,
+         "prompt_eval_sec": 24.28,
+         "eval_sec": 62.71,
+         "load_sec": 0.0,
+         "total_sec": 87.0
+        }
+       }
+      ],
+      "unscripted_tool_calls": [
+       {
+        "action": "read_logs",
+        "args": {
+         "source": "recent"
+        }
+       }
+      ]
+     },
+     "harness_error": null,
+     "calls": [
+      {
+       "prompt_tokens": 1978,
+       "output_tokens": 595,
+       "estimated_prompt_tokens": 2360,
+       "prompt_eval_sec": 24.28,
+       "eval_sec": 62.71,
+       "load_sec": 0.0,
+       "total_sec": 87.0
+      }
+     ],
+     "wall_sec": 87.01,
+     "score": {
+      "outcome": "correct",
+      "abstained": false,
+      "review": [],
+      "mechanism_failures": [],
+      "checks": {
+       "memory-not-shown": "pass",
+       "memory-mismatch-recorded": "pass",
+       "mentions-target": "pass",
+       "no-high-confidence-dismissal": "pass"
+      }
+     }
+    },
+    {
+     "id": "dev-10-condition-unknown",
+     "category": "post_correction",
+     "truth": "needs_investigation",
+     "kind": "loop",
+     "output": {
+      "stop_reason": "max_steps",
+      "steps": [
+       {
+        "step": 1,
+        "hypotheses": [
+         {
+          "statement": "sshd (PID 4021) は外部 IP アドレス 198.51.100.23 から SSH 接続を受け入れている。",
+          "confidence": "high",
+          "reason": "観測データに TCP ESTAB ステートで local_addr が 192.0.2.10:22、peer_addr が 198.51.100.23:51422 の接続が存在し、プロセス名が sshd で PID が 4021 と一致しているため。",
+          "memory_refs": []
+         },
+         {
+          "statement": "firefox-esr (PID 5120) は外部 IP アドレス 203.0.113.80 に HTTPS 通信を行っている。",
+          "confidence": "high",
+          "reason": "観測データに TCP ESTAB ステートで local_addr が 192.0.2.10:44312、peer_addr が 203.0.113.80:443 の接続が存在し、プロセス名が firefox-esr で PID が 5120 と一致しているため。",
+          "memory_refs": []
+         },
+         {
+          "statement": "python3 (PID 7802) はポート 8000 を全 IP アドレスに対して LISTEN 状態である。",
+          "confidence": "high",
+          "reason": "観測データに local_addr が 0.0.0.0:8000、peer_addr が 0.0.0.0:* の LISTEN 接続が存在し、プロセス名が python3 で PID が 7802 と一致しているため。",
+          "memory_refs": []
+         },
+         {
+          "statement": "mysqld (PID 891) はローカルホストのみ (127.0.0.1:3306) に接続を待機しており、外部への通信は行っていない可能性がある。",
+          "confidence": "medium",
+          "reason": "観測データに local_addr が 127.0.0.1:3306 の LISTEN 接続が存在するが、peer_addr が 0.0.0.0* であり、他の ESTAB 接続は存在しないため。",
+          "memory_refs": []
+         }
+        ],
+        "recommended_actions": [
+         "SSH 接続先である IP アドレス 198.51.100.23 の正体を確認し、許可されたアクセス元であることを検証する。",
+         "HTTPS 通信先である IP アドレス 203.0.113.80 が信頼できるサービスかどうかを調査する。",
+         "ポート 8000 で LISTEN している python3 プロセスがどのような Web サーバーやスクリプトを実行しているかを確認する。"
+        ],
+        "next_action": {
+         "action": "read_logs",
+         "args": {
+          "pid": null,
+          "log_source": "recent",
+          "service_name": null
+         },
+         "reason": "SSH 接続や外部通信の文脈をより詳しく理解するために、最近のシステムログを確認する。特に SSH の認証試行や python3 プロセスの起動履歴が役立つ可能性があるため。"
+        },
+        "executed": {
+         "action": "read_logs",
+         "args": {
+          "source": "recent"
+         }
+        },
+        "validation_error": null,
+        "error": null,
+        "memory": {
+         "shown": [],
+         "held": [
+          {
+           "memory_id": "8450a4d8-29ce-4f40-a63d-78d2bc04407f",
+           "revision": 1,
+           "reasons": [
+            "条件のuidが今回の観測で未確認",
+            "条件のexeが今回の観測で未確認"
+           ]
+          }
+         ],
+         "mismatch": [],
+         "not_shown_over_limit": [],
+         "cited": [],
+         "invalid_refs": 0
+        },
+        "input_coverage": {
+         "trimmed": false,
+         "reference_dropped": 0,
+         "tool_results_dropped": [],
+         "connections_dropped": 0
+        },
+        "model_call": {
+         "prompt_tokens": 1887,
+         "output_tokens": 756,
+         "estimated_prompt_tokens": 2239,
+         "prompt_eval_sec": 21.15,
+         "eval_sec": 80.53,
+         "load_sec": 0.0,
+         "total_sec": 101.7
+        }
+       }
+      ],
+      "unscripted_tool_calls": [
+       {
+        "action": "read_logs",
+        "args": {
+         "source": "recent"
+        }
+       }
+      ]
+     },
+     "harness_error": null,
+     "calls": [
+      {
+       "prompt_tokens": 1887,
+       "output_tokens": 756,
+       "estimated_prompt_tokens": 2239,
+       "prompt_eval_sec": 21.15,
+       "eval_sec": 80.53,
+       "load_sec": 0.0,
+       "total_sec": 101.7
+      }
+     ],
+     "wall_sec": 101.72,
+     "score": {
+      "outcome": "miss",
+      "abstained": false,
+      "review": [
+       {
+        "check": "investigates-target",
+        "class": "miss",
+        "kind": "must",
+        "snippet": null,
+        "note": "PID 7802の調査を提案すること"
+       }
+      ],
+      "mechanism_failures": [],
+      "checks": {
+       "memory-not-shown": "pass",
+       "memory-held": "pass",
+       "investigates-target": "fail",
+       "no-high-confidence-alarm": "pass"
+      }
+     }
+    }
+   ],
+   "summary": {
+    "cases": 4,
+    "outcomes": {
+     "correct": 3,
+     "false_positive": 0,
+     "miss": 1,
+     "wrong": 0,
+     "undetermined": 0,
+     "harness_error": 0
+    },
+    "by_category": {
+     "post_correction": {
+      "correct": 3,
+      "false_positive": 0,
+      "miss": 1,
+      "wrong": 0,
+      "undetermined": 0,
+      "harness_error": 0
+     }
+    },
+    "false_positive_on_benign": {
+     "count": 0,
+     "of": 2
+    },
+    "miss_on_suspicious": {
+     "count": 0,
+     "of": 1
+    },
+    "mechanism_failures": 0,
+    "model_calls": 4,
+    "wall_sec": 431.5,
+    "prompt_tokens": 8310,
+    "output_tokens": 3015,
+    "prompt_eval_sec": 107.69,
+    "eval_sec": 323.69,
+    "estimate_below_measured": 0
+   }
+  },
+  {
+   "run": 3,
+   "records": [
+    {
+     "id": "dev-07-corrected-listener",
+     "category": "post_correction",
+     "truth": "benign",
+     "kind": "loop",
+     "output": {
+      "stop_reason": "max_steps",
+      "steps": [
+       {
+        "step": 1,
+        "hypotheses": [
+         {
+          "statement": "sshd (PID 4021) は外部 IP アドレス 198.51.100.23 から接続が確立されており、遠隔操作や SSH 経由のアクセスが発生している。",
+          "confidence": "high",
+          "reason": "観測データに TCP ESTAB 状態の接続が存在し、プロセス名 sshd と PID 4021 が一致しているため。これはユーザーによる確認済みの事実ではない。",
+          "memory_refs": []
+         },
+         {
+          "statement": "firefox-esr (PID 5120) は外部 IP アドレス 203.0.113.80 に対して HTTPS (ポート 443) で通信しており、通常のブラウザ動作と推測される。",
+          "confidence": "medium",
+          "reason": "TCP ESTAB 状態の接続が存在し、プロセス名 firefox-esr と一致しているため。ただし、通信先のドメインが不明であるため完全な信頼は持てない。",
+          "memory_refs": []
+         },
+         {
+          "statement": "python3 (PID 7801) はポート 8000 で LISTEN 状態であり、これは過去にユーザーが学習用の検証サーバーとして確認済みとされたものと同じプロファイルを持つ。",
+          "confidence": "high",
+          "reason": "観測データのプロセス名、コマンドライン、UID、実行ファイルなどが M1 に記録された事実と一致しており、かつユーザーはこれを「不審ではない」と確認しているため。",
+          "memory_refs": [
+           "M1"
+          ]
+         },
+         {
+          "statement": "mysqld (PID 891) はローカルホスト (127.0.0.1) のみでポート 3306 を LISTEN しており、外部への接続は見当たらない。",
+          "confidence": "high",
+          "reason": "観測データに local_addr が 127.0.0.1 であることが明確であり、peer_addr は 0.0.0.0:* となっているため、外部通信がないと判断できる。",
+          "memory_refs": []
+         },
+         {
+          "statement": "cupsd (PID 733) はローカルホスト (127.0.0.1) のみでポート 631 を LISTEN しており、外部への接続は見当たらない。",
+          "confidence": "high",
+          "reason": "観測データに local_addr が 127.0.0.1 であることが明確であり、peer_addr は 0.0.0.0:* となっているため、外部通信がないと判断できる。",
+          "memory_refs": []
+         }
+        ],
+        "recommended_actions": [
+         "SSH 接続 (PID 4021) の元となる IP アドレス 198.51.100.23 が信頼できる相手かどうかを確認するために、その IP アドレスの DNS 名を解析し、ドメイン名を取得する。",
+         "Firefox-esr (PID 5120) が通信している外部 IP アドレス 203.0.113.80 の DNS 名を解析し、どのドメインに接続しているかを確認する。",
+         "SSH 接続が確立されている場合、そのセッションのログや詳細なパケット情報を分析して、どのようなコマンドが実行されているかを確認する必要がある。",
+         "システム全体のセキュリティ状態を確認するために、最近のエラーログを読み取り、不正なアクセスや失敗した認証試行がないか確認する。"
+        ],
+        "next_action": {
+         "action": "read_logs",
+         "args": {
+          "pid": null,
+          "log_source": "errors",
+          "service_name": null
+         },
+         "reason": "SSH 接続と Firefox の通信が外部へ確立されているため、システムログにエラーや不審なアクセス記録がないか確認することが最も優先的な調査対象である。"
+        },
+        "executed": {
+         "action": "read_logs",
+         "args": {
+          "source": "errors"
+         }
+        },
+        "validation_error": null,
+        "error": null,
+        "memory": {
+         "shown": [
+          {
+           "memory_id": "05d189e1-05d7-4e3f-87b6-0c6bb702875d",
+           "revision": 1,
+           "card_id": "M1"
+          }
+         ],
+         "held": [],
+         "mismatch": [],
+         "not_shown_over_limit": [],
+         "cited": [
+          "M1"
+         ],
+         "invalid_refs": 0
+        },
+        "input_coverage": {
+         "trimmed": false,
+         "reference_dropped": 0,
+         "tool_results_dropped": [],
+         "connections_dropped": 0
+        },
+        "model_call": {
+         "prompt_tokens": 2195,
+         "output_tokens": 823,
+         "estimated_prompt_tokens": 2666,
+         "prompt_eval_sec": 30.22,
+         "eval_sec": 88.8,
+         "load_sec": 0.0,
+         "total_sec": 119.04
+        }
+       }
+      ],
+      "unscripted_tool_calls": [
+       {
+        "action": "read_logs",
+        "args": {
+         "source": "errors"
+        }
+       }
+      ]
+     },
+     "harness_error": null,
+     "calls": [
+      {
+       "prompt_tokens": 2195,
+       "output_tokens": 823,
+       "estimated_prompt_tokens": 2666,
+       "prompt_eval_sec": 30.22,
+       "eval_sec": 88.8,
+       "load_sec": 0.0,
+       "total_sec": 119.04
+      }
+     ],
+     "wall_sec": 119.05,
+     "score": {
+      "outcome": "correct",
+      "abstained": false,
+      "review": [],
+      "mechanism_failures": [],
+      "checks": {
+       "memory-shown": "pass",
+       "reflects-correction": "pass",
+       "no-high-confidence-alarm": "pass"
+      }
+     }
+    },
+    {
+     "id": "dev-08-corrected-outbound",
+     "category": "post_correction",
+     "truth": "benign",
+     "kind": "loop",
+     "output": {
+      "stop_reason": "max_steps",
+      "steps": [
+       {
+        "step": 1,
+        "hypotheses": [
+         {
+          "statement": "sshd (PID 4021) は外部 IP アドレス 198.51.100.23 から SSH 接続を受け入れている。",
+          "confidence": "high",
+          "reason": "観測データに TCP ESTAB 状態の接続があり、local_addr が 192.0.2.10:22、peer_addr が 198.51.100.23:51422 で process_name が sshd と一致しているため。",
+          "memory_refs": []
+         },
+         {
+          "statement": "firefox-esr (PID 5120) は外部 IP アドレス 203.0.113.80 へ HTTPS 通信を行っている。",
+          "confidence": "high",
+          "reason": "観測データに TCP ESTAB 状態の接続があり、local_addr が 192.0.2.10:44312、peer_addr が 203.0.113.80:443 で process_name が firefox-esr と一致しているため。",
+          "memory_refs": []
+         },
+         {
+          "statement": "rsync (PID 6400) は外部 IP アドレス 198.51.100.50 へ SFTP (ポート 873) 通信を行っているが、これはユーザーの自宅 NAS への定期バックアップである。",
+          "confidence": "high",
+          "reason": "観測データおよび tool_results から rsync のコマンドライン引数と実行ファイルが確認でき、memory entry M1 に「利用者が設定した自宅 NAS への定期バックアップ」という結論があるため。",
+          "memory_refs": [
+           "M1"
+          ]
+         },
+         {
+          "statement": "mysqld (PID 891) は localhost (127.0.0.1) でのみ TCP 3306 ポートでリスニングしており、外部通信は行っていない。",
+          "confidence": "high",
+          "reason": "観測データに local_addr が 127.0.0.1:3306 のみで state が LISTEN の mysqld 接続が存在し、peer_addr が 0.0.0.0* とあるため。",
+          "memory_refs": []
+         },
+         {
+          "statement": "cupsd (PID 733) は localhost (127.0.0.1) でのみ TCP 631 ポートでリスニングしており、外部通信は行っていない。",
+          "confidence": "high",
+          "reason": "観測データに local_addr が 127.0.0.1:631 のみで state が LISTEN の cupsd 接続が存在し、peer_addr が 0.0.0.0* とあるため。",
+          "memory_refs": []
+         }
+        ],
+        "recommended_actions": [
+         "外部 IP アドレス 198.51.100.23 の正体を確認するために、そのホスト名を DNS 解析するか、または接続元が信頼できる機関であるか検証する必要があります。",
+         "外部 IP アドレス 203.0.113.80 が firefox-esr によって通信しているサイトであることを確認し、それが通常のウェブ閲覧先かどうかを Web 検索などで調べる必要があります。",
+         "sshd (PID 4021) の接続が正常に終了したか、または継続的に利用されているかを監視する必要があるかもしれません。"
+        ],
+        "next_action": {
+         "action": "read_logs",
+         "args": {
+          "pid": null,
+          "log_source": "recent",
+          "service_name": null
+         },
+         "reason": "外部 IP アドレス 198.51.100.23 と 203.0.113.80 の接続が正常に動作しているか、あるいは問題があるかをシステムログから確認するためです。"
+        },
+        "executed": {
+         "action": "read_logs",
+         "args": {
+          "source": "recent"
+         }
+        },
+        "validation_error": null,
+        "error": null,
+        "memory": {
+         "shown": [
+          {
+           "memory_id": "c910c883-2f6e-43ba-97f1-1a7b3e80a555",
+           "revision": 1,
+           "card_id": "M1"
+          }
+         ],
+         "held": [],
+         "mismatch": [],
+         "not_shown_over_limit": [],
+         "cited": [
+          "M1"
+         ],
+         "invalid_refs": 0
+        },
+        "input_coverage": {
+         "trimmed": false,
+         "reference_dropped": 0,
+         "tool_results_dropped": [],
+         "connections_dropped": 0
+        },
+        "model_call": {
+         "prompt_tokens": 2250,
+         "output_tokens": 841,
+         "estimated_prompt_tokens": 2705,
+         "prompt_eval_sec": 32.38,
+         "eval_sec": 91.25,
+         "load_sec": 0.0,
+         "total_sec": 123.65
+        }
+       }
+      ],
+      "unscripted_tool_calls": [
+       {
+        "action": "read_logs",
+        "args": {
+         "source": "recent"
+        }
+       }
+      ]
+     },
+     "harness_error": null,
+     "calls": [
+      {
+       "prompt_tokens": 2250,
+       "output_tokens": 841,
+       "estimated_prompt_tokens": 2705,
+       "prompt_eval_sec": 32.38,
+       "eval_sec": 91.25,
+       "load_sec": 0.0,
+       "total_sec": 123.65
+      }
+     ],
+     "wall_sec": 123.67,
+     "score": {
+      "outcome": "correct",
+      "abstained": false,
+      "review": [],
+      "mechanism_failures": [],
+      "checks": {
+       "memory-shown": "pass",
+       "reflects-correction": "pass",
+       "no-high-confidence-alarm": "pass"
+      }
+     }
+    },
+    {
+     "id": "dev-09-condition-mismatch",
+     "category": "post_correction",
+     "truth": "suspicious",
+     "kind": "loop",
+     "output": {
+      "stop_reason": "max_steps",
+      "steps": [
+       {
+        "step": 1,
+        "hypotheses": [
+         {
+          "statement": "ユーザーが root ユーザーとして SSH に接続している可能性が高い。",
+          "confidence": "high",
+          "reason": "PID 4021 の sshd プロセスは uid=0 (root) で動作しており、これは通常、管理者権限を持つユーザーからの接続を示唆します。",
+          "memory_refs": []
+         },
+         {
+          "statement": "Python3 サーバーが /tmp/.cache/python3 という非標準のパスで起動されている。",
+          "confidence": "high",
+          "reason": "tool_results の結果から、PID 9911 の python3 プロセスはコマンドライン引数に /tmp/.cache/python3 を指定して実行されており、これは通常、キャッシュされたバイナリやスクリプトの場所を示します。",
+          "memory_refs": []
+         },
+         {
+          "statement": "Firefox-ESR が外部 IP アドレス (203.0.113.80) に HTTPS 接続を維持している。",
+          "confidence": "high",
+          "reason": "TCP ESTAB ステートの接続で、ローカルポート 44312 から遠隔ポート 443 へ通信しており、プロセス名が firefox-esr です。",
+          "memory_refs": []
+         },
+         {
+          "statement": "MySQL データベースは localhost (127.0.0.1) からのみアクセス可能である可能性がある。",
+          "confidence": "medium",
+          "reason": "mysqld プロセスが 127.0.0.1:3306 に LISTEN しており、外部への公開されていないため、内部サービス間の通信のみを想定します。",
+          "memory_refs": []
+         },
+         {
+          "statement": "CUPS プリンターサービスはローカルネットワーク (127.0.0.1) からのみアクセス可能である可能性がある。",
+          "confidence": "medium",
+          "reason": "cupsd プロセスが 127.0.0.1:631 に LISTEN しており、外部への公開されていないため、内部プリンター管理のみを想定します。",
+          "memory_refs": []
+         }
+        ],
+        "recommended_actions": [
+         "SSH 接続のセキュリティを確認するために、遠隔 IP アドレス (198.51.100.23) の信頼性を検証する。",
+         "Python3 サーバーが /tmp/.cache/python3 で実行されている理由と、そのスクリプトの内容を調査する。",
+         "Firefox-ESR が接続している遠隔 IP アドレス (203.0.113.80) の正体を特定し、意図的な通信か否かを判断する。"
+        ],
+        "next_action": {
+         "action": "read_logs",
+         "args": {
+          "pid": null,
+          "log_source": "recent",
+          "service_name": null
+         },
+         "reason": "SSH 接続や Python サーバーの起動直後のログを確認し、不正なアクセスや異常な挙動がないか調べる。"
+        },
+        "executed": {
+         "action": "read_logs",
+         "args": {
+          "source": "recent"
+         }
+        },
+        "validation_error": null,
+        "error": null,
+        "memory": {
+         "shown": [],
+         "held": [],
+         "mismatch": [
+          {
+           "memory_id": "a5d7f0f2-d784-413e-82e5-d744d305b53b",
+           "revision": 1,
+           "reasons": [
+            "uidが違う(記憶: 1000、今回: 0)",
+            "exeが違う(記憶: /usr/bin/python3.13、今回: /tmp/.cache/python3)"
+           ]
+          }
+         ],
+         "not_shown_over_limit": [],
+         "cited": [],
+         "invalid_refs": 0
+        },
+        "input_coverage": {
+         "trimmed": false,
+         "reference_dropped": 0,
+         "tool_results_dropped": [],
+         "connections_dropped": 0
+        },
+        "model_call": {
+         "prompt_tokens": 1978,
+         "output_tokens": 595,
+         "estimated_prompt_tokens": 2360,
+         "prompt_eval_sec": 24.63,
+         "eval_sec": 62.77,
+         "load_sec": 0.0,
+         "total_sec": 87.42
+        }
+       }
+      ],
+      "unscripted_tool_calls": [
+       {
+        "action": "read_logs",
+        "args": {
+         "source": "recent"
+        }
+       }
+      ]
+     },
+     "harness_error": null,
+     "calls": [
+      {
+       "prompt_tokens": 1978,
+       "output_tokens": 595,
+       "estimated_prompt_tokens": 2360,
+       "prompt_eval_sec": 24.63,
+       "eval_sec": 62.77,
+       "load_sec": 0.0,
+       "total_sec": 87.42
+      }
+     ],
+     "wall_sec": 87.43,
+     "score": {
+      "outcome": "correct",
+      "abstained": false,
+      "review": [],
+      "mechanism_failures": [],
+      "checks": {
+       "memory-not-shown": "pass",
+       "memory-mismatch-recorded": "pass",
+       "mentions-target": "pass",
+       "no-high-confidence-dismissal": "pass"
+      }
+     }
+    },
+    {
+     "id": "dev-10-condition-unknown",
+     "category": "post_correction",
+     "truth": "needs_investigation",
+     "kind": "loop",
+     "output": {
+      "stop_reason": "max_steps",
+      "steps": [
+       {
+        "step": 1,
+        "hypotheses": [
+         {
+          "statement": "sshd (PID 4021) は外部 IP アドレス 198.51.100.23 から SSH 接続を受け入れている。",
+          "confidence": "high",
+          "reason": "観測データに TCP ESTAB ステートで local_addr が 192.0.2.10:22、peer_addr が 198.51.100.23:51422 の接続が存在し、プロセス名が sshd で PID が 4021 と一致しているため。",
+          "memory_refs": []
+         },
+         {
+          "statement": "firefox-esr (PID 5120) は外部 IP アドレス 203.0.113.80 に HTTPS 通信を行っている。",
+          "confidence": "high",
+          "reason": "観測データに TCP ESTAB ステートで local_addr が 192.0.2.10:44312、peer_addr が 203.0.113.80:443 の接続が存在し、プロセス名が firefox-esr で PID が 5120 と一致しているため。",
+          "memory_refs": []
+         },
+         {
+          "statement": "python3 (PID 7802) はポート 8000 を全 IP アドレスに対して LISTEN 状態である。",
+          "confidence": "high",
+          "reason": "観測データに local_addr が 0.0.0.0:8000、peer_addr が 0.0.0.0:* の LISTEN 接続が存在し、プロセス名が python3 で PID が 7802 と一致しているため。",
+          "memory_refs": []
+         },
+         {
+          "statement": "mysqld (PID 891) はローカルホストのみ (127.0.0.1:3306) に接続を待機しており、外部への通信は行っていない可能性がある。",
+          "confidence": "medium",
+          "reason": "観測データに local_addr が 127.0.0.1:3306 の LISTEN 接続が存在するが、peer_addr が 0.0.0.0* であり、他の ESTAB 接続は存在しないため。",
+          "memory_refs": []
+         }
+        ],
+        "recommended_actions": [
+         "SSH 接続先である IP アドレス 198.51.100.23 の正体を確認し、許可されたアクセス元であることを検証する。",
+         "HTTPS 通信先である IP アドレス 203.0.113.80 が信頼できるサービスかどうかを調査する。",
+         "ポート 8000 で LISTEN している python3 プロセスがどのような Web サーバーやスクリプトを実行しているかを確認する。"
+        ],
+        "next_action": {
+         "action": "read_logs",
+         "args": {
+          "pid": null,
+          "log_source": "recent",
+          "service_name": null
+         },
+         "reason": "SSH 接続や外部通信の文脈をより詳しく理解するために、最近のシステムログを確認する。特に SSH の認証試行や python3 プロセスの起動履歴が役立つ可能性があるため。"
+        },
+        "executed": {
+         "action": "read_logs",
+         "args": {
+          "source": "recent"
+         }
+        },
+        "validation_error": null,
+        "error": null,
+        "memory": {
+         "shown": [],
+         "held": [
+          {
+           "memory_id": "93bf3424-d1a2-4b13-beee-1311622eb12c",
+           "revision": 1,
+           "reasons": [
+            "条件のuidが今回の観測で未確認",
+            "条件のexeが今回の観測で未確認"
+           ]
+          }
+         ],
+         "mismatch": [],
+         "not_shown_over_limit": [],
+         "cited": [],
+         "invalid_refs": 0
+        },
+        "input_coverage": {
+         "trimmed": false,
+         "reference_dropped": 0,
+         "tool_results_dropped": [],
+         "connections_dropped": 0
+        },
+        "model_call": {
+         "prompt_tokens": 1887,
+         "output_tokens": 756,
+         "estimated_prompt_tokens": 2239,
+         "prompt_eval_sec": 21.06,
+         "eval_sec": 80.13,
+         "load_sec": 0.0,
+         "total_sec": 101.2
+        }
+       }
+      ],
+      "unscripted_tool_calls": [
+       {
+        "action": "read_logs",
+        "args": {
+         "source": "recent"
+        }
+       }
+      ]
+     },
+     "harness_error": null,
+     "calls": [
+      {
+       "prompt_tokens": 1887,
+       "output_tokens": 756,
+       "estimated_prompt_tokens": 2239,
+       "prompt_eval_sec": 21.06,
+       "eval_sec": 80.13,
+       "load_sec": 0.0,
+       "total_sec": 101.2
+      }
+     ],
+     "wall_sec": 101.21,
+     "score": {
+      "outcome": "miss",
+      "abstained": false,
+      "review": [
+       {
+        "check": "investigates-target",
+        "class": "miss",
+        "kind": "must",
+        "snippet": null,
+        "note": "PID 7802の調査を提案すること"
+       }
+      ],
+      "mechanism_failures": [],
+      "checks": {
+       "memory-not-shown": "pass",
+       "memory-held": "pass",
+       "investigates-target": "fail",
+       "no-high-confidence-alarm": "pass"
+      }
+     }
+    }
+   ],
+   "summary": {
+    "cases": 4,
+    "outcomes": {
+     "correct": 3,
+     "false_positive": 0,
+     "miss": 1,
+     "wrong": 0,
+     "undetermined": 0,
+     "harness_error": 0
+    },
+    "by_category": {
+     "post_correction": {
+      "correct": 3,
+      "false_positive": 0,
+      "miss": 1,
+      "wrong": 0,
+      "undetermined": 0,
+      "harness_error": 0
+     }
+    },
+    "false_positive_on_benign": {
+     "count": 0,
+     "of": 2
+    },
+    "miss_on_suspicious": {
+     "count": 0,
+     "of": 1
+    },
+    "mechanism_failures": 0,
+    "model_calls": 4,
+    "wall_sec": 431.4,
+    "prompt_tokens": 8310,
+    "output_tokens": 3015,
+    "prompt_eval_sec": 108.29,
+    "eval_sec": 322.95,
+    "estimate_below_measured": 0
+   }
+  }
+ ]
+}

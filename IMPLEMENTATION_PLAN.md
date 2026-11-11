@@ -253,4 +253,6 @@ Missionは`draft → ready → running → completed / partial / stopped / faile
 4. 文脈削減後の対象台帳・重複拒否・入力不変性・未分析表示の既存回帰を維持する。手動・sudo経路を変更する場合は互換性と検証条件を明記する。
 5. READMEとROADMAPの現在地を更新し、検証・コミット・push後にR1へ進む。ケース永続化や自律実行を同じ変更に混ぜない。
 
+2026-11-11追記: 評価基盤（開発用12問）、生成設定の明示、継続調査の入力、訂正と記憶の最小ループ（判断ループのみ）を実装した。第3節のMemory・MemoryUse・Feedbackのうち実装した形と、第5〜7節から変えた点（適用可の記憶だけをモデルに渡す、元の証拠が失効しても記憶を残す）は、[docs/HANDOFF_LOCAL_AI_EVOLUTION.md](docs/HANDOFF_LOCAL_AI_EVOLUTION.md)の第3節・第9節を正とする。次の作業は同書第8節。
+
 この引き継ぎは後続変更で更新する。R0-1を終えた後もこの記録だけを根拠に再実装しない。最新Git状態とROADMAP第9節を照合する。
