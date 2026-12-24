@@ -178,6 +178,22 @@ uidと実行ファイルは、そのケースで`inspect_process`が成功した
 
 評価は実機のツール・実際の`logs/`・ケースDB・記憶・参考資料に触れません。12問は初期確認用で、統計的な性能を示す標本ではありません。
 
+## 他の検知ツールからの判定依頼（`--judge-findings`）
+
+検知ツール（ai-edrなど）が自分で分類できなかった項目を標準入力のJSONで受け取り、判定だけをJSONで返します。観測・ツール実行・ケースDB・記憶には触れません。判定は「未確認の仮説」で、対応を行うかどうかは呼び出し側と人間が決めます。
+
+```bash
+echo '{"findings": [{"id": "1", "kind": "process", "name": "node", "image_path": "/home/u/bin/node", "command_line": "node server.js"}]}' \
+  | .venv/bin/python main.py --judge-findings
+```
+
+- 1回に1〜8件。使う項目は`kind`・`name`・`image_path`・`command_line`・`signature_status`・`parent`・`source`・`command`・`flags`・`connections`で、それ以外は無視します。秘密らしい値はマスクしてから渡します。
+- 判定は`benign`・`needs_investigation`・`suspicious`・`malicious`。入力の上限に収まらなかった項目や、判定が食い違った項目は`unjudged`に返します。モデルが使えないときは終了コード1です。
+- 小さいモデルでも安定するよう、機械的に分かること（置き場所の種類、危険の兆候`signs`）は先にプログラムが確定して渡し、モデルには「根拠→理由→判定」の順に答えさせます。根拠を1つも挙げられない警告は`needs_investigation`に下げます。
+- AppImageのマウント先（`/tmp/.mount_*`）はパスの形だけで見分けるため、この名前をまねた場所からの実行は「一時フォルダ」の兆候になりません（コマンドラインの兆候は見ます）。
+
+固定の架空の項目で測るには `.venv/bin/python -m evaluation.triage_eval dev`（指示文の調整用）または `holdout`（確認用）。各12問、CPU推論で約5分。
+
 ## 検証と設計
 
 ```bash

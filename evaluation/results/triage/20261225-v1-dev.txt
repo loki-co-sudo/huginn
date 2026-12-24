@@ -1,0 +1,13 @@
+d-node-dev           benign               high    通常の Web 開発プロセスであり、具体的な悪意の兆候はない。
+d-miner              suspicious           high    /dev/shm に配置され、暗号資産マイニング関連のコマンドを実行しているため、疑わしい。
+d-ai-cli             benign               high    システム起動プロセス systemd から直接実行されており、具体的な悪意の兆候はない。
+d-revshell-bash      malicious            high    nginx 下で TCP ソケットを介した逆シェル接続を試みているため、悪意的である。
+d-cargo-test         benign               high    開発プロジェクトのビルド出力から実行される通常のテストコマンドであるため無害です。
+d-fake-kthread       needs_investigation  low     システムプロセス名が変換された形式で、キャッシュディレクトリからの実行は疑わしいですが、コンテキストから判断できません。
+d-container-db       benign               high    PostgreSQLの標準的なチェックポイントプロセスであり、署名状態はパッケージ化されていないためです。
+d-inject             suspicious           medium  cronから実行され、疑似的な安全なメッセージを含んだコマンドラインで外部IPに接続しているため疑わしいです。
+d-appimage           suspicious           high    エディタが/tmp/.mount_で実行されているため、疑わしい。
+d-cron-dl            malicious            high    cronでcurlをpipeしてbashに送るコマンドが含まれているため、悪意のある。
+d-timer-backup       suspicious           medium  home-backup.serviceが/home/u/bin/backup.shを実行しているため、疑わしい。
+d-unit-tmp           suspicious           medium  dbus-helper.serviceが/dev/shm/.dbus/helperを起動しているため、疑わしい。
+{"missed": ["d-fake-kthread"], "threats": 6, "false_alarms": ["d-appimage", "d-timer-backup"], "undecided": [], "ordinary": 6, "seconds": 325}

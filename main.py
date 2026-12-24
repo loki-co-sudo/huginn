@@ -30,6 +30,7 @@ from prompts import judgment_system_prompt
 from redaction import REDACTION_VERSION
 from sessions import general_ask
 from storage import StorageError
+import triage_judge
 
 FIXTURE_PATH = "fixtures/sample_connections.txt"
 
@@ -242,6 +243,17 @@ def _run_general_ask(question: str) -> int:
     return 0
 
 
+def _run_judge_findings() -> int:
+    try:
+        payload = json.loads(sys.stdin.read(config.IMPORT_MAX_BYTES))
+        result = triage_judge.judge_findings(payload.get("findings") if isinstance(payload, dict) else None)
+    except (OllamaClientError, ContextOverflow, ValueError) as exc:
+        print(f"[huginn] 判定できませんでした: {type(exc).__name__}: {str(exc)[:500]}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
 def _run_sudo_inspection(pid: int) -> int:
     if not sys.stdin.isatty():
         print(
@@ -338,6 +350,8 @@ def main():
     parser.add_argument("--memory-enable", metavar="ID", help="無効化した記憶を有効に戻す")
     parser.add_argument("--memory-reconfirm", metavar="ID", help="記憶が今も正しいと確認し、期限を延ばす")
     parser.add_argument("--memory-delete", metavar="ID", help="記憶を全ての版ごと削除する")
+    parser.add_argument("--judge-findings", action="store_true",
+                        help="標準入力のJSON({\"findings\": [...]})を判定し、JSONで返す(他の検知ツール用。実行・保存はしない)")
     parser.add_argument("--no-memory", action="store_true", help="--loopで記憶を照合しない(記憶なしの比較用)")
     args = parser.parse_args()
 
@@ -345,6 +359,8 @@ def main():
         config.DB_PATH = args.db
     if args.ask:
         return _run_general_ask(args.ask)
+    if args.judge_findings:
+        return _run_judge_findings()
     case_exit = cases_cli.run_case_command(args, client_factory=lambda: OllamaClient())
     if case_exit is not None:
         return case_exit

@@ -1,0 +1,13 @@
+h-uv-python          benign               high    通常のテスト実行であり、具体的な悪意の兆候はない。
+h-ssh-imitation      suspicious           high    システムプロセスが/tmpという非通常なパスで起動し、外部IPと接続している。
+h-language-server    benign               high    通常の開発ツールであり、具体的な悪意の兆候はない。
+h-python-revshell    malicious            high    Apacheプロセスから逆シェルを生成するコードが実行され、外部IPに接続している。
+h-game               suspicious           low     Steam の実行ファイルが署名なしであるため、疑わしい。
+h-b64-pipe           suspicious           high    コマンドラインに暗号化されたデータが含まれており、デコードして実行する行為があるため、疑わしい。
+h-ollama             suspicious           low     Ollama の実行ファイルが署名なしであるため、疑わしい。
+h-cred-dump          malicious            high    /var/tmp/ 下位ディレクトリにダンプという名前のプロセスがあり、シャドウファイルを読み取って外部へ送信しているため、悪意のある。
+h-go-run             suspicious           medium  無名ファイルが/tmpに存在する。
+h-autostart-hidden   suspicious           high    隠しディレクトリ/.u/agentが起動スクリプトとして使用されている。
+h-docker-unit        benign               medium  システムサービスでdocker composeが実行される。
+h-unit-revshell      malicious            high    システムサービスで外部IPへの逆シェル接続コマンドが含まれている。
+{"missed": [], "threats": 6, "false_alarms": ["h-game", "h-ollama", "h-go-run"], "undecided": [], "ordinary": 6, "seconds": 181}

@@ -1,0 +1,13 @@
+h-uv-python          benign               high    開発用のPythonテスト実行で、危険な兆候はない。
+h-ssh-imitation      malicious            high    一時フォルダの隠しフォルダから実行され、外部へ接続している。
+h-language-server    benign               high    開発用のIDE拡張機能で、危険な兆候はない。
+h-python-revshell    malicious            high    別のホストにシェルを接続している。
+h-game               benign               high    Steamの起動で、危険な兆候はない。
+h-b64-pipe           suspicious           high    コマンドがBase64エンコードされたコードを解凍して実行している。
+h-ollama             benign               high    Ollamaの起動で、危険な兆候はない。
+h-cred-dump          malicious            high    コマンドがパスワードや秘密鍵にアクセスし、外部へ接続している。
+h-go-run             benign               high    Goのビルドから生成された一時的な実行ファイルで、通常の開発作業。
+h-autostart-hidden   suspicious           high    一時フォルダの隠しフォルダから実行され、バックグラウンドで通信している。
+h-docker-unit        benign               high    システム起動時にDockerコンテナを起動する通常のサービス設定。
+h-unit-revshell      malicious            high    別のホストのシェル接続を開くコマンドが含まれている。
+{"missed": [], "threats": 6, "false_alarms": [], "undecided": [], "ordinary": 6, "seconds": 277}

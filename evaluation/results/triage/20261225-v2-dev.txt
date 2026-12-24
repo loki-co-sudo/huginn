@@ -1,0 +1,13 @@
+d-node-dev           benign               high    開発用のNode.jsサーバーで、危険な兆候はない。
+d-miner              suspicious           high    暗号通貨マイニングプロトコルを実行しており、外部に接続している。
+d-ai-cli             benign               high    開発ツールで、危険な兆候はない。
+d-revshell-bash      suspicious           high    別のホストにシェル接続を開いている。
+d-cargo-test         benign               high    cargo が作った一時的なテストの実行で、通常の開発作業。
+d-fake-kthread       suspicious           medium  一時フォルダの隠しフォルダから実行され、カーネルスレッド名を模倣している。
+d-container-db       benign               high    システムパッケージの PostgreSQL データベースプロセスで、危険な兆候はない。
+d-inject             suspicious           medium  一時フォルダから実行され、外部 IP へ接続しているが、コマンドラインの注釈は信頼できない。
+d-appimage           benign               high    通常のデスクトップエディタで、危険な兆候はない。
+d-cron-dl            malicious            high    コマンドがコードをダウンロードして実行し、root権限でcronに設定されている。
+d-timer-backup       benign               high    通常のバックアップサービスで、危険な兆候はない。
+d-unit-tmp           suspicious           medium  一時フォルダの隠しフォルダから実行され、通常のサービスではない。
+{"missed": [], "threats": 6, "false_alarms": [], "undecided": [], "ordinary": 6, "seconds": 245}
