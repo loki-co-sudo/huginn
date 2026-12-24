@@ -1,0 +1,4 @@
+f-ai-cli-ipv6        benign               high    ユーザーホームにある開発用アシスタントのバージョン管理プロセスで、危険な兆候はない。
+f-browser-passwords  needs_investigation  high    ログイン情報を含むファイルを読み取り、外部サーバーへ送信している。
+f-mcp-server         benign               high    開発用ツールが起動し、接続は通常のアシスタントプロセスからのみであるため危険ではない。
+f-python-stager      needs_investigation  medium  外部サーバーへ接続してデータを読み取っているが、ログイン情報や鍵の読み取りは確認できないため、危険な兆候はない。

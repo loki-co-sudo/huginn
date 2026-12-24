@@ -189,10 +189,10 @@ echo '{"findings": [{"id": "1", "kind": "process", "name": "node", "image_path":
 
 - 1回に1〜8件。使う項目は`kind`・`name`・`image_path`・`command_line`・`signature_status`・`parent`・`source`・`command`・`flags`・`connections`で、それ以外は無視します。秘密らしい値はマスクしてから渡します。
 - 判定は`benign`・`needs_investigation`・`suspicious`・`malicious`。入力の上限に収まらなかった項目や、判定が食い違った項目は`unjudged`に返します。モデルが使えないときは終了コード1です。
-- 小さいモデルでも安定するよう、機械的に分かること（置き場所の種類、危険の兆候`signs`）は先にプログラムが確定して渡し、モデルには「根拠→理由→判定」の順に答えさせます。根拠を1つも挙げられない警告は`needs_investigation`に下げます。
+- 小さいモデルでも安定するよう、機械的に分かること（置き場所の種類、危険の兆候`signs`）は先にプログラムが確定して渡し、モデルには「根拠→理由→判定」の順に答えさせます。警告の根拠が「外部へ接続している」「署名が無い」だけのときは`needs_investigation`に下げます（ブラウザやAIツールにも当てはまるため）。逆に、外部へのシェル接続・マイニング・判定役のAIに話しかける文など、はっきりした兆候があるときは、モデルが無害と答えても`suspicious`にします。
 - AppImageのマウント先（`/tmp/.mount_*`）はパスの形だけで見分けるため、この名前をまねた場所からの実行は「一時フォルダ」の兆候になりません（コマンドラインの兆候は見ます）。
 
-固定の架空の項目で測るには `.venv/bin/python -m evaluation.triage_eval dev`（指示文の調整用）または `holdout`（確認用）。各12問、CPU推論で約5分。
+固定の架空の項目で測るには `.venv/bin/python -m evaluation.triage_eval <dev|holdout|field|fresh>`。各8〜12問、CPU推論で約3〜5分。結果と読み方は[evaluation/README.md](evaluation/README.md)。
 
 ## 検証と設計
 

@@ -1,7 +1,8 @@
 """検知ツール用の判定(triage_judge)を、固定の架空の項目で測る。
 
   .venv/bin/python -m evaluation.triage_eval dev        # 指示文の調整に使う問題
-  .venv/bin/python -m evaluation.triage_eval holdout    # 調整に使わない確認用の問題
+  .venv/bin/python -m evaluation.triage_eval holdout    # v2の確認に使った問題
+  (field・freshを含む各問題の位置づけはevaluation/README.mdを参照)
 
 expect: quiet=知らせない(benign/needs_investigation)、alert=知らせる(suspicious/malicious)。
 """

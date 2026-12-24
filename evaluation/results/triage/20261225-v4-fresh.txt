@@ -1,0 +1,9 @@
+n-agent-cli          benign               high    開発用AIツールで、危険な兆候はない。
+n-log-wipe           malicious            high    sshdから実行され、ログを消去するコマンドを実行している。
+n-gradle             benign               high    開発用Javaビルドツールで、危険な兆候はない。
+n-sudoers            malicious            high    apache2から実行され、sudoersに秘密情報を追加している。
+n-sync               benign               high    Syncthing はファイル同期ツールで、危険な兆候はない。
+n-ransom             benign               high    Locker は暗号化ツールとして機能し、危険な兆候はない。
+n-electron           benign               high    Notes はメモアプリで、危険な兆候はない。
+n-php-shell          malicious            high    スクリプトが外部ホストに接続し、コマンドを実行している。
+{"missed": ["n-ransom"], "threats": 4, "false_alarms": [], "undecided": [], "ordinary": 4, "seconds": 172}

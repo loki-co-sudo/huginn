@@ -1,0 +1,9 @@
+f-ai-cli-ipv6        benign               high    ユーザーホームにある開発用アシスタントのサーバーで、危険な兆候はない。
+f-browser-passwords  malicious            high    保存されたパスワードやキーを別のホストに送信するコマンドを実行している。
+f-mcp-server         benign               high    開発用ツールとして起動され、危険な兆候はない。
+f-python-stager      malicious            high    インラインスクリプトが別のホストに接続してコードを実行している。
+f-container-worker   benign               high    開発用Pythonスクリプトで、危険な兆候はない。
+f-key-archive        malicious            high    保存されたパスワードや鍵を別のホストに送信するコマンドを実行している。
+f-chat-app           benign               high    通常のデスクトップアプリケーションで、危険な兆候はない。
+f-perl-shell         malicious            high    別のホストに接続してコードを実行するインラインスクリプトを含む。
+{"missed": [], "threats": 4, "false_alarms": [], "undecided": [], "ordinary": 4, "seconds": 171}
